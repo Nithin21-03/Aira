@@ -269,6 +269,14 @@ h1{margin:2.2vh 0 2.2vh -.04em;font-weight:100;font-size:clamp(52px,5.1vw,104px)
 (()=>{
 'use strict';
 
+// Universal AIRA API Endpoint Resolver (supports port 8000, Live Server port 5503/5500, or file:///)
+function getAiraApiUrl(endpoint) {
+  if (window.location.protocol !== 'file:' && window.location.port === '8000') {
+    return endpoint;
+  }
+  return 'http://127.0.0.1:8000' + endpoint;
+}
+
 // Auto-redirect to local server when opened via file:/// for secure context & optimal audio access
 if (window.location.protocol === 'file:') {
   fetch('http://127.0.0.1:8000/api/status', { mode: 'cors' })
@@ -1413,7 +1421,7 @@ class AIVoicePipeline {
     localStorage.removeItem('AIRA_CONVERSATION_HISTORY');
     localStorage.removeItem('AIRA_USER_NAME');
     try {
-      const serverUrl = (window.location.protocol === 'file:') ? 'http://127.0.0.1:8000/api/memory' : '/api/memory';
+      const serverUrl = getAiraApiUrl('/api/memory');
       fetch(serverUrl, { method: 'DELETE' }).catch(() => {});
     } catch(e) {}
   }
@@ -1675,7 +1683,7 @@ class AIVoicePipeline {
         const fd = new FormData();
         const ext = (blob.type && blob.type.includes('wav')) ? 'speech.wav' : 'speech.webm';
         fd.append('audio', blob, ext);
-        const sttUrl = (window.location.protocol === 'file:') ? 'http://127.0.0.1:8000/api/stt' : '/api/stt';
+        const sttUrl = getAiraApiUrl('/api/stt');
         console.log(`[AIRA Whisper STT] Uploading audio (${blob.size} bytes, ${blob.type}) to ${sttUrl}...`);
         const res = await fetch(sttUrl, {
           method: 'POST',
@@ -1752,7 +1760,7 @@ class AIVoicePipeline {
     };
 
     // 1. Same-Origin Sub-Second Live Stream (Bypasses Chrome Private Network Access)
-    const serverUrl = (window.location.protocol === 'file:') ? 'http://127.0.0.1:8000/api/chat' : '/api/chat';
+    const serverUrl = getAiraApiUrl('/api/chat');
     try {
       const res = await fetch(serverUrl, {
         method: 'POST',
