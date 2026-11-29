@@ -3,8 +3,9 @@
   "facts": [
     "User's name is Nithin.",
     "User is working on an AI companion called AIRA.",
-    "my favorite programming language is Python.",
-    "User's favorite programming language is Python."
+    "User's favorite programming language is Python.",
+    "User is building a voice AI system and User enjoy machine learning.",
+    "User is working on a voice AI system and I enjoy machine learning."
   ],
   "recent_chats": [
     {
@@ -86,6 +87,51 @@
       "time": "2026-11-26T12:19:57.047215",
       "user": "send an email to boss@company.com saying sales report is ready",
       "assistant": "I've drafted that email to boss@company.com with the subject 'Message regarding sales report is ready...'. It is ready to review and send!"
+    },
+    {
+      "time": "2026-11-29T12:30:09.374789",
+      "user": "Remember that I am building a voice AI system and I enjoy machine learning",
+      "assistant": "'I'm looking forward to exploring various machine learning models for personality and interaction generation."
+    },
+    {
+      "time": "2026-11-29T12:30:10.458837",
+      "user": "What was the last thing we talked about?",
+      "assistant": "The last thing we talked about was 'Remember that I am building a voice AI system and I enjoy machine learning'. I replied: ''I'm looking forward to exploring various machine learning models for personality and interaction generation.'."
+    },
+    {
+      "time": "2026-11-29T12:30:10.594725",
+      "user": "What did I ask you about photosynthesis earlier?",
+      "assistant": "Earlier you asked: 'Explain how photosynthesis works in plants in one sentence.'. I answered: 'Plants use sunlight, water, and carbon dioxide to produce glucose and oxygen through the process of photosynthesis.'."
+    },
+    {
+      "time": "2026-11-29T12:30:10.690149",
+      "user": "send an email to partner@startup.io with subject Collaboration saying let's meet next Tuesday",
+      "assistant": "I've drafted that email to partner@startup.io with the subject 'Collaboration saying let's meet next tuesday'. It is ready to review and send!"
+    },
+    {
+      "time": "2026-11-29T12:30:11.027700",
+      "user": "Who did I email earlier?",
+      "assistant": "You've drafted 5 emails. Recent ones: sarah@techcorp.com (Q4 review saying all deliverables are finished); boss@company.com (Message regarding sales report is ready...); partner@startup.io (Collaboration saying let's meet next tuesday)."
+    },
+    {
+      "time": "2026-11-29T12:30:11.090043",
+      "user": "take a note that AIRA memory engine is fully verified",
+      "assistant": "I've saved that note for you: 'AIRA memory engine is fully verified'."
+    },
+    {
+      "time": "2026-11-29T12:30:11.119659",
+      "user": "read my notes",
+      "assistant": "You have 4 saved notes. Recent ones: I need to schedule team demo on Friday; system architecture has been upgraded to dual models; AIRA memory engine is fully verified."
+    },
+    {
+      "time": "2026-11-29T12:30:11.137179",
+      "user": "What do you remember about me?",
+      "assistant": "Here is what I remember about you: User's name is Nithin.; User is working on an AI companion called AIRA.; User's favorite programming language is Python.; User is building a voice AI system and User enjoy machine learning.; User is working on a voice AI system and I enjoy machine learning."
+    },
+    {
+      "time": "2026-11-29T12:30:14.365309",
+      "user": "Based on what you know about my favorite programming language, why should I use it for AIRA?",
+      "assistant": "Photosynthesis is a biological process in plants, not a programming concept."
     }
   ]
 }

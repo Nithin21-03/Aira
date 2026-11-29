@@ -587,6 +587,33 @@ function renderTaskCard(task) {
       <a href="${task.url}" target="_blank" class="task-card-btn">🔍 View Search Results</a>
     `;
     try { window.open(task.url, '_blank'); } catch(e) {}
+  } else if (task.type === 'memory_recall') {
+    let recallBody = 'Retrieved from persistent chat memory.';
+    if (task.subtype === 'recent_chat' && task.recent_turn) {
+      recallBody = `<b>Previous Exchange:</b><br><span style="color:#7cb2ce;">You:</span> "${task.recent_turn.user}"<br><span style="color:#4df3ff;">AIRA:</span> "${task.recent_turn.assistant}"`;
+    } else if (task.subtype === 'topic_chat' && task.matched_chat) {
+      recallBody = `<b>Past Discussion:</b><br><span style="color:#7cb2ce;">You:</span> "${task.matched_chat.user}"<br><span style="color:#4df3ff;">AIRA:</span> "${task.matched_chat.assistant}"`;
+    } else if (task.subtype === 'profile') {
+      recallBody = 'Retrieved user profile and stored facts.';
+    }
+    html = `
+      <div class="task-card-hdr">
+        <span>⚡ MODEL 2 ACTION: MEMORY RETRIEVED</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div class="task-card-body" style="font-size:12px;line-height:1.4;">${recallBody}</div>
+      <span style="font-size:10px;color:#7cb2ce;">✓ Retrieved from aira_memory.json</span>
+    `;
+  } else if (task.type === 'email_history') {
+    const list = (task.tasks || []).map(t => `<li>To: <b>${t.recipient}</b> (${t.subject})</li>`).join('');
+    html = `
+      <div class="task-card-hdr">
+        <span>⚡ MODEL 2 ACTION: EMAIL DRAFTS</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div class="task-card-body"><ul style="padding-left:18px;margin:4px 0;">${list || 'No emails found.'}</ul></div>
+      <span style="font-size:10px;color:#7cb2ce;">✓ Stored in aira_tasks.json</span>
+    `;
   } else {
     html = `
       <div class="task-card-hdr">

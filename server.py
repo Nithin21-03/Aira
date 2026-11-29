@@ -66,6 +66,38 @@ def save_memory(mem: dict):
         except Exception as e:
             print(f"[AIRA Memory] Notice saving memory: {e}")
 
+def clean_and_deduplicate_facts(facts: list) -> list:
+    """Normalize and deduplicate learned facts."""
+    cleaned = []
+    seen = set()
+    for f in facts:
+        if not f or not isinstance(f, str):
+            continue
+        s = f.strip()
+        # Clean common user-first-person prefixes to standardized format
+        if s.lower().startswith("my favorite "):
+            s = "User's favorite " + s[12:]
+        elif s.lower().startswith("i like "):
+            s = "User likes " + s[7:]
+        elif s.lower().startswith("i love "):
+            s = "User loves " + s[7:]
+        elif s.lower().startswith("i prefer "):
+            s = "User prefers " + s[9:]
+        elif s.lower().startswith("i am working on "):
+            s = "User is working on " + s[16:]
+        elif s.lower().startswith("i live in "):
+            s = "User lives in " + s[10:]
+        
+        # Ensure punctuation
+        if not s.endswith((".", "!", "?")):
+            s += "."
+            
+        key = s.lower()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(s)
+    return cleaned[-25:]
+
 def get_memory_prompt_summary() -> str:
     mem = load_memory()
     parts = []
@@ -73,15 +105,90 @@ def get_memory_prompt_summary() -> str:
         parts.append(f"User's name is {mem['user_name']}.")
     facts = mem.get("facts", [])
     if facts:
-        distinct = []
-        for fact in reversed(facts):
-            if fact not in distinct:
-                distinct.append(fact)
-            if len(distinct) >= 6:
-                break
-        distinct.reverse()
+        cleaned_facts = clean_and_deduplicate_facts(facts)
+        distinct = cleaned_facts[-8:]
         parts.append("Learned facts: " + "; ".join(distinct))
     return " ".join(parts).strip()
+
+def retrieve_relevant_memory(user_prompt: str) -> dict:
+    """
+    Retrieves facts, recent conversation history, and specific chat turns
+    relevant to the user's prompt so AIRA can answer relatively.
+    """
+    import re
+    p = (user_prompt or "").strip()
+    p_lower = p.lower()
+    mem = load_memory()
+    chats = mem.get("recent_chats", [])
+    facts = clean_and_deduplicate_facts(mem.get("facts", []))
+    
+    # Check recency / "Last thing we talked about" / "What was my last question"
+    is_recency_query = any(k in p_lower for k in [
+        "last thing we talked about", "what did we talk about last", "what did we discuss last",
+        "what was my last question", "what was the last thing i asked", "last conversation",
+        "what did i just ask", "what did you say earlier", "what were we talking about",
+        "recall our last chat", "previous topic", "previous discussion", "last chat"
+    ])
+    
+    recent_turn = None
+    if chats:
+        for c in reversed(chats):
+            if c.get("user", "").strip().lower() != p_lower:
+                recent_turn = c
+                break
+        if not recent_turn and len(chats) > 0:
+            recent_turn = chats[-1]
+
+    recency_answer = None
+    if is_recency_query and recent_turn:
+        last_u = recent_turn.get("user", "")
+        last_a = recent_turn.get("assistant", "")
+        recency_answer = f"The last thing we talked about was '{last_u}'. I replied: '{last_a}'."
+
+    # Extract substantive search keywords (filtering common stopwords)
+    stopwords = {
+        "what", "did", "tell", "you", "about", "earlier", "remember", "recall", "say",
+        "think", "know", "when", "where", "how", "why", "who", "which", "with", "this",
+        "that", "from", "have", "were", "there", "then", "just", "please", "aira",
+        "can", "could", "would", "should", "our", "my", "your", "the", "a", "an", "is",
+        "was", "are", "and", "but", "for", "with", "regarding", "discuss", "talk"
+    }
+    words = re.findall(r'[a-zA-Z0-9_\-@\.]+', p_lower)
+    keywords = [w for w in words if len(w) > 2 and w not in stopwords]
+    
+    matched_chats = []
+    if keywords and chats:
+        for c in reversed(chats):
+            u_text = c.get("user", "").lower()
+            a_text = c.get("assistant", "").lower()
+            score = 0
+            for kw in keywords:
+                if kw in u_text: score += 2
+                if kw in a_text: score += 1
+            if score > 0:
+                matched_chats.append((score, c))
+            if len(matched_chats) >= 5:
+                break
+        matched_chats.sort(key=lambda x: x[0], reverse=True)
+
+    # Format structured context block to inject into LLM system prompt
+    context_lines = []
+    if recent_turn:
+        context_lines.append(f"PREVIOUS CHAT TURN: User asked '{recent_turn.get('user', '')}' -> AIRA replied '{recent_turn.get('assistant', '')}'")
+        
+    if matched_chats:
+        context_lines.append("RELEVANT PAST CONVERSATIONS:")
+        for _, c in matched_chats[:3]:
+            context_lines.append(f"- User: '{c.get('user', '')}' -> AIRA: '{c.get('assistant', '')}'")
+
+    return {
+        "is_recency_query": is_recency_query,
+        "recency_answer": recency_answer,
+        "recent_turn": recent_turn,
+        "matched_chats": [c for _, c in matched_chats[:3]],
+        "facts": facts,
+        "prompt_context": "\n".join(context_lines)
+    }
 
 def extract_and_update_memory(user_text: str, assistant_reply: str = None):
     t = (user_text or "").strip()
@@ -105,16 +212,29 @@ def extract_and_update_memory(user_text: str, assistant_reply: str = None):
         if mem.get("user_name") != name:
             mem["user_name"] = name
             updated = True
-            fact = f"User's name is {name}."
-            if fact not in mem["facts"]:
-                mem["facts"].append(fact)
+        fact = f"User's name is {name}."
+        if fact not in mem["facts"]:
+            mem["facts"].append(fact)
+            updated = True
+
+    # Profession / Role extraction
+    m_role = re.search(r'(?:i am an?|i work as an?)\s+(developer|engineer|programmer|student|designer|scientist|coder|manager|analyst|[a-zA-Z\s]{3,25})', t, re.IGNORECASE)
+    if m_role and not any(neg in m_role.group(1).lower() for neg in ['not', 'thinking', 'trying', 'here', 'ready']):
+        fact = f"User is a {m_role.group(1).strip()}."
+        if fact not in mem["facts"]:
+            mem["facts"].append(fact)
+            updated = True
 
     # Explicit remember command
     m_rem = re.search(r'(?:remember that|don\'t forget that|please remember)\s+(.*)', t, re.IGNORECASE)
     if m_rem:
-        fact = m_rem.group(1).strip()
-        if fact and fact not in mem["facts"]:
-            mem["facts"].append(fact)
+        raw_fact = m_rem.group(1).strip()
+        # Normalize first person to third person
+        raw_fact = re.sub(r'\bmy\b', "User's", raw_fact, flags=re.IGNORECASE)
+        raw_fact = re.sub(r'\bi am\b', "User is", raw_fact, flags=re.IGNORECASE)
+        raw_fact = re.sub(r'\bi\b', "User", raw_fact, flags=re.IGNORECASE)
+        if raw_fact and raw_fact not in mem["facts"]:
+            mem["facts"].append(raw_fact)
             updated = True
 
     # Favorites
@@ -157,8 +277,10 @@ def extract_and_update_memory(user_text: str, assistant_reply: str = None):
     if "recent_chats" not in mem:
         mem["recent_chats"] = []
     mem["recent_chats"].append(chat_entry)
-    if len(mem["recent_chats"]) > 60:
-        mem["recent_chats"] = mem["recent_chats"][-60:]
+    if len(mem["recent_chats"]) > 100:
+        mem["recent_chats"] = mem["recent_chats"][-100:]
+    
+    mem["facts"] = clean_and_deduplicate_facts(mem.get("facts", []))
     updated = True
 
     if updated:
@@ -288,6 +410,88 @@ class ExecutiveDecisionEngine:
                 "task_type": "web_search",
                 "details": {"type": "web_search", "query": query, "url": search_url},
                 "feedback": f"Searching the web for '{query}'."
+            }
+
+        # 6. Model 2 Executive Memory & Chat History Recall
+        mem_retrieval = retrieve_relevant_memory(p)
+        if mem_retrieval.get("is_recency_query") and mem_retrieval.get("recency_answer"):
+            return {
+                "is_task": True,
+                "task_type": "memory_recall",
+                "details": {
+                    "type": "memory_recall",
+                    "subtype": "recent_chat",
+                    "recent_turn": mem_retrieval.get("recent_turn")
+                },
+                "feedback": mem_retrieval.get("recency_answer")
+            }
+
+        if any(k in p_lower for k in ["what did i ask you about", "what did we talk about regarding", "what did i say about"]) and mem_retrieval.get("matched_chats"):
+            best_chat = mem_retrieval["matched_chats"][0]
+            ans = f"Earlier you asked: '{best_chat.get('user')}'. I answered: '{best_chat.get('assistant')}'."
+            return {
+                "is_task": True,
+                "task_type": "memory_recall",
+                "details": {
+                    "type": "memory_recall",
+                    "subtype": "topic_chat",
+                    "matched_chat": best_chat
+                },
+                "feedback": ans
+            }
+
+        if any(k in p_lower for k in ["who did i email", "what emails did i send", "what email did i draft", "check my emails"]):
+            tasks = self.load_tasks()
+            email_tasks = [t for t in tasks if t.get("type") == "email"]
+            if email_tasks:
+                recent_recipients = [f"{t.get('recipient')} ({t.get('subject')})" for t in email_tasks[-3:]]
+                return {
+                    "is_task": True,
+                    "task_type": "email_history",
+                    "details": {"type": "email_history", "tasks": email_tasks},
+                    "feedback": f"You've drafted {len(email_tasks)} emails. Recent ones: {'; '.join(recent_recipients)}."
+                }
+            return {
+                "is_task": True,
+                "task_type": "email_history",
+                "details": {"type": "email_history", "tasks": []},
+                "feedback": "You haven't drafted any emails yet."
+            }
+
+        if any(k in p_lower for k in ["what do you remember about me", "what are my facts", "what do you know about me"]):
+            mem = load_memory()
+            facts = mem_retrieval.get("facts", [])
+            u_name = mem.get("user_name") or user_name
+            if facts or u_name:
+                fact_str = "; ".join(facts[-5:]) if facts else f"Your name is {u_name}."
+                return {
+                    "is_task": True,
+                    "task_type": "memory_recall",
+                    "details": {"type": "memory_recall", "subtype": "profile"},
+                    "feedback": f"Here is what I remember about you: {fact_str}"
+                }
+            return {
+                "is_task": True,
+                "task_type": "memory_recall",
+                "details": {"type": "memory_recall", "subtype": "profile"},
+                "feedback": "I don't have any saved facts about you yet. Tell me about yourself!"
+            }
+
+        if any(k in p_lower for k in ["what is my name", "who am i", "do you know my name"]):
+            mem = load_memory()
+            u_name = mem.get("user_name") or user_name
+            if u_name:
+                return {
+                    "is_task": True,
+                    "task_type": "memory_recall",
+                    "details": {"type": "memory_recall", "user_name": u_name},
+                    "feedback": f"Your name is {u_name}!"
+                }
+            return {
+                "is_task": True,
+                "task_type": "memory_recall",
+                "details": {"type": "memory_recall"},
+                "feedback": "I don't know your name yet. What should I call you?"
             }
 
         return {"is_task": False}
@@ -507,6 +711,13 @@ def generate_dynamic_fallback(prompt_text: str) -> str:
     q = (prompt_text or "").strip().lower()
     
     # 0. Persistent Memory queries & commands
+    mem_ret = retrieve_relevant_memory(prompt_text)
+    if mem_ret.get("is_recency_query") and mem_ret.get("recency_answer"):
+        return mem_ret.get("recency_answer")
+    if mem_ret.get("matched_chats") and any(k in q for k in ["what did i ask", "what did we discuss", "what did i say", "what did you say"]):
+        c = mem_ret["matched_chats"][0]
+        return f"Earlier you asked '{c.get('user')}', and I answered '{c.get('assistant')}'."
+
     mem = load_memory()
     if any(k in q for k in ["what is my name", "who am i", "do you know my name", "what's my name", "remember my name"]):
         if mem.get("user_name"):
@@ -667,26 +878,6 @@ def chat_completion(payload: dict):
     if not user_prompt and prompt_fallback:
         user_prompt = str(prompt_fallback).strip()
 
-    # Human-like, intelligent, knowledgeable voice assistant persona with persistent memory
-    mem_summary = get_memory_prompt_summary()
-    system_content = (
-        "You are AIRA, a lightning-fast voice AI companion with persistent memory. "
-        + (f"USER MEMORY CONTEXT: {mem_summary}. " if mem_summary else "")
-        + "Reply in 1 or 2 concise, complete sentences (maximum 22 words). "
-        "Answer immediately and directly with zero introductory fluff. "
-        "Always use your memory when asked about the user."
-    )
-    system_msg = {
-        "role": "system",
-        "content": system_content
-    }
-
-    # Filter out client-side system messages to keep the clean AIRA persona
-    filtered_history = [m for m in messages if m.get("role") != "system"]
-    chat_messages = [system_msg] + filtered_history
-
-    active_model = get_best_ollama_model()
-
     # Model 2: Executive Decision-Making & Task Execution Engine
     mem = load_memory()
     user_name = mem.get("user_name")
@@ -708,6 +899,30 @@ def chat_completion(payload: dict):
             "task": task_details,
             "source": "model_2_executive_task_engine"
         }
+
+    # Model 1: Conversational Brain (Talk & Analyze) with Retrieved Memory
+    mem_summary = get_memory_prompt_summary()
+    mem_retrieval = retrieve_relevant_memory(user_prompt)
+    retrieved_context = mem_retrieval.get("prompt_context", "")
+
+    system_content = (
+        "You are AIRA, a lightning-fast voice AI companion with persistent memory. "
+        + (f"USER MEMORY CONTEXT: {mem_summary}. " if mem_summary else "")
+        + (f"\nRETRIEVED CONVERSATION & CHAT MEMORY:\n{retrieved_context}\n" if retrieved_context else "")
+        + "Reply in 1 or 2 concise, complete sentences (maximum 22 words). "
+        "Answer immediately and directly with zero introductory fluff. "
+        "Always use your memory and retrieved conversation history when answering relative or follow-up questions."
+    )
+    system_msg = {
+        "role": "system",
+        "content": system_content
+    }
+
+    # Filter out client-side system messages to keep the clean AIRA persona
+    filtered_history = [m for m in messages if m.get("role") != "system"]
+    chat_messages = [system_msg] + filtered_history
+
+    active_model = get_best_ollama_model()
 
     # 1. Handle live streaming if requested
     if payload.get("stream"):
