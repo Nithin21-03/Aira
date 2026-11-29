@@ -212,6 +212,36 @@
       "time": "2026-11-29T15:39:56.384017",
       "user": "What is the largest ocean on Earth?",
       "assistant": "The largest ocean on Earth is the Pacific Ocean."
+    },
+    {
+      "time": "2026-11-29T15:48:05.317549",
+      "user": "I know.",
+      "assistant": "Hello! How can I assist you today?"
+    },
+    {
+      "time": "2026-11-29T15:49:04.276887",
+      "user": "Hello",
+      "assistant": "Hello! AIRA aims to be a companion that enhances and supports users' daily lives."
+    },
+    {
+      "time": "2026-11-29T15:49:57.137482",
+      "user": "Thank you.",
+      "assistant": "You're welcome! If you have any more questions or need assistance, feel free to ask."
+    },
+    {
+      "time": "2026-11-29T15:50:56.828376",
+      "user": "Two.",
+      "assistant": "Sure, two more questions?"
+    },
+    {
+      "time": "2026-11-29T15:51:31.044298",
+      "user": "open youtube",
+      "assistant": "Opening Youtube for you now!"
+    },
+    {
+      "time": "2026-11-29T15:52:07.117407",
+      "user": "send mail to nithu210306@gmail.com regarding gifts details",
+      "assistant": "I've drafted that email to nithu210306@gmail.com with the subject 'Message regarding Hello nithu210306@gmail.c...'. It is ready to review and send!"
     }
   ]
 }

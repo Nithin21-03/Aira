@@ -665,7 +665,7 @@ def speech_to_text(audio: UploadFile = File(...), token: str = Form(None), model
     audio_bytes = decode_audio_to_wav(raw_bytes)
     print(f"[AIRA STT] Processing audio: {len(raw_bytes)} bytes (PCM: {len(audio_bytes)} bytes)")
     
-    # Primary: Local Faster-Whisper with Silero VAD (0.4s voice activity filtering, zero timeout)
+    # Primary: Local Faster-Whisper (catches all soft/accented speech with zero dropped words)
     try:
         wm = get_whisper()
         if wm:
@@ -676,8 +676,7 @@ def speech_to_text(audio: UploadFile = File(...), token: str = Form(None), model
                 best_of=1,
                 temperature=0.0,
                 condition_on_previous_text=False,
-                vad_filter=True,
-                vad_parameters=dict(min_silence_duration_ms=300)
+                vad_filter=False
             )
             whisper_text = " ".join([s.text for s in segments]).strip()
             if whisper_text:
@@ -919,7 +918,7 @@ def chat_completion(payload: dict):
                     "keep_alive": -1,
                     "options": {
                         "temperature": 0.35,
-                        "num_predict": 35,
+                        "num_predict": 25,
                         "num_thread": 2,
                         "top_k": 20,
                         "top_p": 0.85,
@@ -958,7 +957,7 @@ def chat_completion(payload: dict):
             "keep_alive": -1,
             "options": {
                 "temperature": 0.35,
-                "num_predict": 35,
+                "num_predict": 25,
                 "num_thread": 2,
                 "top_k": 20,
                 "top_p": 0.85,

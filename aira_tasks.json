@@ -68,5 +68,15 @@
     "mailto_url": "mailto:dr_smith@university.edu?subject=Final%20project%20submission&body=Hello%20dr_smith%40university.edu%2C%0A%0AHope%20you%20are%20doing%20well.%0A%0ABest%20regards%2C%0ANithin",
     "status": "prepared",
     "created_at": "2026-11-29T15:37:58.928495"
+  },
+  {
+    "id": "task_email_1795947726",
+    "type": "email",
+    "recipient": "nithu210306@gmail.com",
+    "subject": "Message regarding Hello nithu210306@gmail.c...",
+    "body": "Hello nithu210306@gmail.com,\n\nHope you are doing well.\n\nBest regards,\nNithin",
+    "mailto_url": "mailto:nithu210306@gmail.com?subject=Message%20regarding%20Hello%20nithu210306%40gmail.c...&body=Hello%20nithu210306%40gmail.com%2C%0A%0AHope%20you%20are%20doing%20well.%0A%0ABest%20regards%2C%0ANithin",
+    "status": "prepared",
+    "created_at": "2026-11-29T15:52:06.811054"
   }
 ]

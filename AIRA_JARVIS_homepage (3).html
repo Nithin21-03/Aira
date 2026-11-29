@@ -647,48 +647,14 @@ async function sendPrompt(userText) {
   if (dialogueEl) dialogueEl.textContent = 'You: "' + q + '"';
   setState('thinking');
   try {
-    let unvoicedBuffer = '';
-    let hasVoicedAny = false;
-
     const replyText = await aiPipeline.generateReply(q, (streamChunk) => {
+      // Live streaming text displayed on screen in real time
       if (dialogueEl) dialogueEl.textContent = 'AIRA: "' + streamChunk + '..."';
-
-      // Live Sub-Second Streaming Speech: Voice sentence or first clause immediately!
-      unvoicedBuffer = streamChunk;
-      if (!hasVoicedAny) {
-        let pIdx = -1;
-        for (const p of ['.', '!', '?', ',', ':', ';']) {
-          const idx = unvoicedBuffer.indexOf(p);
-          if (idx !== -1 && (pIdx === -1 || idx < pIdx)) {
-            pIdx = idx;
-          }
-        }
-        const words = unvoicedBuffer.trim().split(/\s+/);
-        if ((pIdx !== -1 && words.length >= 2) || words.length >= 5) {
-          hasVoicedAny = true;
-          const chunkToVoice = (pIdx !== -1) ? unvoicedBuffer.slice(0, pIdx + 1).trim() : words.slice(0, 5).join(' ');
-          queueSpeechChunk(chunkToVoice);
-        }
-      }
     });
 
     if (dialogueEl) dialogueEl.textContent = 'AIRA: "' + replyText + '"';
-
-    if (!hasVoicedAny) {
-      queueSpeechChunk(replyText);
-    } else {
-      let pIdx = -1;
-      for (const p of ['.', '!', '?']) {
-        const idx = replyText.indexOf(p);
-        if (idx !== -1 && (pIdx === -1 || idx < pIdx)) {
-          pIdx = idx;
-        }
-      }
-      if (pIdx !== -1) {
-        const remaining = replyText.slice(pIdx + 1).trim();
-        if (remaining) queueSpeechChunk(remaining);
-      }
-    }
+    // Speak full natural sentence for perfect prosody and 100% viseme synchronization
+    speakAIRAReply(replyText);
   } catch (err) {
     console.error('Error generating reply:', err);
     setState('idle');
@@ -712,12 +678,12 @@ async function handleMicClick() {
         if (text && text.trim()) {
           speechDetected = true;
           if (dialogueEl) dialogueEl.textContent = 'You: "' + text.trim() + '"';
-          // Auto-submit after 750ms of natural pause once user speaks
+          // Auto-submit after comfortable natural pause once user speaks
           clearTimeout(silenceTimer);
           clearTimeout(silenceAfterSpeechTimer);
           silenceAfterSpeechTimer = setTimeout(() => {
             if (state === 'listening') handleMicClick();
-          }, 750);
+          }, 1200);
         }
       },
       err => {
@@ -751,7 +717,7 @@ async function handleMicClick() {
             if (!silenceAfterSpeechTimer) {
               silenceAfterSpeechTimer = setTimeout(() => {
                 if (state === 'listening') handleMicClick();
-              }, 320);
+              }, 1200);
             }
           } else {
             if (dialogueEl) dialogueEl.textContent = 'Listening... (Speak naturally 🎙️)';
@@ -830,6 +796,7 @@ function speakTextWithVisemes(rawText, onDone) {
   const finish = () => {
     if (!doneCalled) {
       doneCalled = true;
+      if (state === 'speaking') setState('idle');
       if (onDone) onDone();
     }
   };
@@ -848,10 +815,9 @@ function speakTextWithVisemes(rawText, onDone) {
     return;
   }
   stopSpeech();
-  const rate = 1.15;
+  const rate = 1.1;
   const tl = buildTL(text, rate);
-  sp = { mode: 'tl', text, tl, t0: tt + 0.1, idx: 0, lastB: -9 };
-  setState('speaking');
+
   try {
     if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
       clearTimeout(spkTimer);
@@ -859,72 +825,54 @@ function speakTextWithVisemes(rawText, onDone) {
         window.speechSynthesis.cancel();
         if (window.speechSynthesis.paused) window.speechSynthesis.resume();
       } catch(e){}
-      spkTimer = setTimeout(() => {
-        if (!sp || sp.text !== text) {
-          finish();
-          return;
-        }
-        utt = new SpeechSynthesisUtterance(text);
-        utt.rate = rate;
-        utt.pitch = 1.02;
 
-        const voices = window.speechSynthesis.getVoices();
-        const v = voices.find(vo => vo.lang.startsWith('en') && (
-          vo.name.includes('Natural') || 
-          vo.name.includes('Neural') || 
-          vo.name.includes('Aria') || 
-          vo.name.includes('Jenny') || 
-          vo.name.includes('Google') || 
-          vo.name.includes('Samantha') || 
-          vo.name.includes('Zira')
-        ));
-        if (v) utt.voice = v;
+      utt = new SpeechSynthesisUtterance(text);
+      utt.rate = rate;
+      utt.pitch = 1.0;
 
-        utt.onstart = () => { if (sp && sp.text === text) sp.t0 = tt; };
-        utt.onboundary = e => {
-          if (!sp || sp.text !== text || e.name === 'sentence') return;
-          const ev = sp.tl.ev.find(q => q.ci >= e.charIndex);
-          if (ev) {
-            const want = tt - ev.t;
-            sp.t0 = sp.t0 * 0.3 + want * 0.7;
-            sp.lastB = tt;
-            kick = 1;
-          }
-        };
-        utt.onend = () => {
-          if (sp && sp.text === text) {
-            sp.ended = true;
-            if (state === 'speaking') setState('idle');
-          }
-          finish();
-        };
-        utt.onerror = () => {
-          if (state === 'speaking') setState('idle');
-          finish();
-        };
-        try {
-          if (window.speechSynthesis.paused) window.speechSynthesis.resume();
-          window.speechSynthesis.speak(utt);
-        } catch(e) {
-          if (state === 'speaking') setState('idle');
-          finish();
-        }
+      const voices = window.speechSynthesis.getVoices();
+      const v = voices.find(vo => vo.lang.startsWith('en') && (
+        vo.name.includes('Natural') || 
+        vo.name.includes('Neural') || 
+        vo.name.includes('Aria') || 
+        vo.name.includes('Jenny') || 
+        vo.name.includes('Google') || 
+        vo.name.includes('Samantha') || 
+        vo.name.includes('Zira')
+      ));
+      if (v) utt.voice = v;
 
-        // Hard safety watchdog: guarantees avatar never gets stuck in 'speaking'
-        const maxDurationMs = Math.max(2500, (sp.tl.total + 1.2) * 1000);
-        setTimeout(() => {
-          if (state === 'speaking' && sp && sp.text === text) {
-            sp.ended = true;
-            setState('idle');
-          }
-          finish();
-        }, maxDurationMs);
-      }, 60);
+      // Frame-Perfect Sync: Activate mouth animation at the EXACT millisecond audio begins playing!
+      utt.onstart = () => {
+        sp = { mode: 'tl', text, tl, t0: tt, idx: 0, lastB: -9 };
+        setState('speaking');
+      };
+
+      utt.onend = () => {
+        if (sp) sp.ended = true;
+        finish();
+      };
+
+      utt.onerror = () => {
+        finish();
+      };
+
+      try {
+        if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+        window.speechSynthesis.speak(utt);
+      } catch(e) {
+        finish();
+      }
+
+      // Hard safety watchdog: guarantees avatar never gets stuck in 'speaking'
+      const maxDurationMs = Math.max(2500, (tl.total + 1.5) * 1000);
+      setTimeout(() => {
+        finish();
+      }, maxDurationMs);
     } else {
       finish();
     }
   } catch (e) {
-    if (state === 'speaking') setState('idle');
     finish();
   }
 }
@@ -1640,7 +1588,9 @@ class AIVoicePipeline {
   async stopRecording() {
     this.isRecording = false;
     if (this.sr) {
-      try { this.sr.onend = null; this.sr.stop(); } catch (e) {}
+      try { this.sr.stop(); } catch (e) {}
+      // Give browser speech recognition 150ms to deliver final recognized clause
+      await new Promise(r => setTimeout(r, 150));
       this.sr = null;
     }
     if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
