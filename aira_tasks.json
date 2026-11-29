@@ -58,5 +58,15 @@
     "mailto_url": "mailto:alice@example.com?subject=Project%20update&body=Hello%20alice%40example.com%2C%0A%0AHope%20you%20are%20doing%20well.%0A%0ABest%20regards%2C%0ANithin",
     "status": "prepared",
     "created_at": "2026-11-29T14:11:14.881337"
+  },
+  {
+    "id": "task_email_1795946878",
+    "type": "email",
+    "recipient": "dr_smith@university.edu",
+    "subject": "Final project submission",
+    "body": "Hello dr_smith@university.edu,\n\nHope you are doing well.\n\nBest regards,\nNithin",
+    "mailto_url": "mailto:dr_smith@university.edu?subject=Final%20project%20submission&body=Hello%20dr_smith%40university.edu%2C%0A%0AHope%20you%20are%20doing%20well.%0A%0ABest%20regards%2C%0ANithin",
+    "status": "prepared",
+    "created_at": "2026-11-29T15:37:58.928495"
   }
 ]

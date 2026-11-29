@@ -182,6 +182,36 @@
       "time": "2026-11-29T14:11:14.931793",
       "user": "Send email to alice@example.com about project update",
       "assistant": "I've drafted that email to alice@example.com with the subject 'Project update'. It is ready to review and send!"
+    },
+    {
+      "time": "2026-11-29T15:37:58.515107",
+      "user": "What is the largest ocean on Earth?",
+      "assistant": "The largest ocean on Earth is the Pacific Ocean."
+    },
+    {
+      "time": "2026-11-29T15:37:58.832265",
+      "user": "What is my name?",
+      "assistant": "Your name is Nithin!"
+    },
+    {
+      "time": "2026-11-29T15:37:59.091367",
+      "user": "Draft an email to dr_smith@university.edu about final project submission",
+      "assistant": "I've drafted that email to dr_smith@university.edu with the subject 'Final project submission'. It is ready to review and send!"
+    },
+    {
+      "time": "2026-11-29T15:37:59.196973",
+      "user": "Take a note that system latency is down to 400 milliseconds",
+      "assistant": "I've saved that note for you: 'system latency is down to 400 milliseconds'."
+    },
+    {
+      "time": "2026-11-29T15:37:59.287597",
+      "user": "Open YouTube",
+      "assistant": "Opening Youtube for you now!"
+    },
+    {
+      "time": "2026-11-29T15:39:56.384017",
+      "user": "What is the largest ocean on Earth?",
+      "assistant": "The largest ocean on Earth is the Pacific Ocean."
     }
   ]
 }
