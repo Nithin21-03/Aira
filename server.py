@@ -595,12 +595,24 @@ def serve_model():
 @app.get("/api/status")
 def get_status():
     token = get_hf_token()
+    mem = load_memory()
+    active_m = get_best_ollama_model()
     return {
         "status": "ready",
         "has_token": bool(token),
-        "stt_model": "openai/whisper-large-v3-turbo",
-        "llm_model": "meta-llama/Llama-3.1-8B-Instruct",
-        "tts_model": "facebook/mms-tts-eng"
+        "active_model": active_m,
+        "dual_models": {
+            "model_1": f"Talk & Analyze Brain ({active_m})",
+            "model_2": "Executive Decision & Task Engine"
+        },
+        "memory": {
+            "user_name": mem.get("user_name"),
+            "facts_count": len(mem.get("facts", [])),
+            "chats_count": len(mem.get("recent_chats", []))
+        },
+        "stt_model": "local_whisper_tiny",
+        "llm_model": active_m,
+        "tts_model": "browser_native_or_mms"
     }
 
 whisper_model_instance = None
