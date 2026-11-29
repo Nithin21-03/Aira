@@ -274,7 +274,8 @@ function getAiraApiUrl(endpoint) {
   if (window.location.protocol !== 'file:' && window.location.port === '8000') {
     return endpoint;
   }
-  return 'http://127.0.0.1:8000' + endpoint;
+  const host = (window.location.hostname === 'localhost') ? 'localhost' : '127.0.0.1';
+  return `http://${host}:8000${endpoint}`;
 }
 
 // Auto-redirect to local server when opened via file:/// for secure context & optimal audio access
@@ -776,7 +777,12 @@ async function handleMicClick() {
       if (!userText || !userText.trim()) {
         const peak = aiPipeline.maxRms || 0;
         if (aiPipeline.lastSttError) {
-          if (dialogueEl) dialogueEl.textContent = "STT Connection Notice: " + aiPipeline.lastSttError + ". Ensure server.py is running on port 8000.";
+          const errMsg = String(aiPipeline.lastSttError);
+          if (errMsg.includes('timed out') || errMsg.includes('timeout')) {
+            if (dialogueEl) dialogueEl.textContent = "STT Notice: Request timed out. Please hard-refresh the page (Ctrl + F5) to sync with port 8000 and try again!";
+          } else {
+            if (dialogueEl) dialogueEl.textContent = "STT Connection Notice: " + errMsg + ". Ensure server.py is running on port 8000.";
+          }
         } else if (peak < 0.005) {
           if (dialogueEl) dialogueEl.textContent = "Mic input was completely silent (0%). Check if your laptop mic is unmuted (F8/F9 key or Windows sound settings).";
         } else {
@@ -1688,12 +1694,13 @@ class AIVoicePipeline {
         const res = await fetch(sttUrl, {
           method: 'POST',
           body: fd,
-          signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(12000) : undefined
+          signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(25000) : undefined
         });
         if (res.ok) {
           const data = await res.json();
           if (data && data.text && data.text.trim()) {
             console.log('[AIRA Whisper STT] Transcribed successfully:', data.text.trim());
+            this.lastSttError = null;
             return data.text.trim();
           } else {
             console.log('[AIRA Whisper STT] No speech detected in audio clip');
@@ -1711,6 +1718,7 @@ class AIVoicePipeline {
     // 2. Secondary Fallback: Browser Web Speech API
     const userSpoken = (fallbackText || '').trim();
     if (userSpoken) {
+      this.lastSttError = null;
       return userSpoken;
     }
 
