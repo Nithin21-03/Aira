@@ -621,7 +621,7 @@ def get_whisper():
     if whisper_model_instance is None:
         try:
             import faster_whisper
-            whisper_model_instance = faster_whisper.WhisperModel("tiny", device="cpu", compute_type="int8")
+            whisper_model_instance = faster_whisper.WhisperModel("tiny", device="cpu", compute_type="int8", cpu_threads=2)
         except Exception as e:
             print("Notice: faster_whisper not loaded:", e)
     return whisper_model_instance
@@ -659,13 +659,13 @@ def decode_audio_to_wav(audio_bytes):
 def speech_to_text(audio: UploadFile = File(...), token: str = Form(None), model: str = Form("openai/whisper-large-v3-turbo")):
     raw_bytes = audio.file.read()
     if not raw_bytes or len(raw_bytes) < 300:
-        return {"text": ""}
+        return {"text": "", "source": "empty"}
     
     # Ensure audio is clean 16kHz PCM WAV for speech recognition
     audio_bytes = decode_audio_to_wav(raw_bytes)
-    print(f"[AIRA STT] Received audio: {len(raw_bytes)} bytes, decoded to: {len(audio_bytes)} bytes")
+    print(f"[AIRA STT] Processing audio: {len(raw_bytes)} bytes (PCM: {len(audio_bytes)} bytes)")
     
-    # 1. Primary: Local Faster-Whisper (OpenAI Whisper engine, offline, ultra-fast & accurate)
+    # Primary: Local Faster-Whisper with Silero VAD (0.4s voice activity filtering, zero timeout)
     try:
         wm = get_whisper()
         if wm:
@@ -675,58 +675,16 @@ def speech_to_text(audio: UploadFile = File(...), token: str = Form(None), model
                 beam_size=1,
                 best_of=1,
                 temperature=0.0,
-                condition_on_previous_text=False
+                condition_on_previous_text=False,
+                vad_filter=True,
+                vad_parameters=dict(min_silence_duration_ms=300)
             )
             whisper_text = " ".join([s.text for s in segments]).strip()
-            if not whisper_text:
-                # If language was not pure English, try auto-detection
-                segments, _ = wm.transcribe(
-                    io.BytesIO(audio_bytes),
-                    beam_size=1,
-                    best_of=1,
-                    temperature=0.0,
-                    condition_on_previous_text=False
-                )
-                whisper_text = " ".join([s.text for s in segments]).strip()
             if whisper_text:
                 print(f"[AIRA Whisper STT] Recognized: \"{whisper_text}\"")
                 return {"text": whisper_text, "source": "whisper"}
     except Exception as e:
         print(f"[AIRA Whisper STT] Notice: {e}")
-
-    # 2. Fallback: Google Speech Recognition
-    try:
-        recognizer = sr.Recognizer()
-        with sr.AudioFile(io.BytesIO(audio_bytes)) as source:
-            audio_data = recognizer.record(source)
-            text = recognizer.recognize_google(audio_data)
-            if text and text.strip():
-                print(f"[AIRA Google STT] Recognized: \"{text.strip()}\"")
-                return {"text": text.strip(), "source": "google_speech"}
-    except Exception:
-        pass
-
-    # 3. Try Hugging Face router if credit available
-    auth_token = token or get_hf_token()
-    if auth_token and not HF_CREDIT_EXHAUSTED:
-        url = f"https://router.huggingface.co/hf-inference/models/{model}"
-        req = urllib.request.Request(
-            url,
-            data=audio_bytes,
-            headers={
-                "Authorization": f"Bearer {auth_token}",
-                "Content-Type": audio.content_type or "audio/wav",
-                "User-Agent": "AIRA-Voice-Assistant"
-            }
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=6) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                recognized = data.get("text", "").strip()
-                if recognized:
-                    return {"text": recognized, "source": "huggingface"}
-        except Exception:
-            pass
 
     print("[AIRA STT] No speech detected in audio clip.")
     return {"text": "", "source": "none"}
