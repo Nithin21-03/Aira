@@ -653,19 +653,21 @@ async function sendPrompt(userText) {
     const replyText = await aiPipeline.generateReply(q, (streamChunk) => {
       if (dialogueEl) dialogueEl.textContent = 'AIRA: "' + streamChunk + '..."';
 
-      // Live Sub-Second Streaming Speech: Voice sentence 1 immediately when complete!
+      // Live Sub-Second Streaming Speech: Voice sentence or first clause immediately!
       unvoicedBuffer = streamChunk;
       if (!hasVoicedAny) {
         let pIdx = -1;
-        for (const p of ['.', '!', '?']) {
+        for (const p of ['.', '!', '?', ',', ':', ';']) {
           const idx = unvoicedBuffer.indexOf(p);
           if (idx !== -1 && (pIdx === -1 || idx < pIdx)) {
             pIdx = idx;
           }
         }
-        if (pIdx !== -1 && unvoicedBuffer.slice(0, pIdx + 1).trim().split(/\s+/).length >= 2) {
+        const words = unvoicedBuffer.trim().split(/\s+/);
+        if ((pIdx !== -1 && words.length >= 2) || words.length >= 5) {
           hasVoicedAny = true;
-          queueSpeechChunk(unvoicedBuffer.slice(0, pIdx + 1).trim());
+          const chunkToVoice = (pIdx !== -1) ? unvoicedBuffer.slice(0, pIdx + 1).trim() : words.slice(0, 5).join(' ');
+          queueSpeechChunk(chunkToVoice);
         }
       }
     });
@@ -749,7 +751,7 @@ async function handleMicClick() {
             if (!silenceAfterSpeechTimer) {
               silenceAfterSpeechTimer = setTimeout(() => {
                 if (state === 'listening') handleMicClick();
-              }, 450);
+              }, 320);
             }
           } else {
             if (dialogueEl) dialogueEl.textContent = 'Listening... (Speak naturally 🎙️)';
@@ -777,11 +779,11 @@ async function handleMicClick() {
       if (!userText || !userText.trim()) {
         const peak = aiPipeline.maxRms || 0;
         if (aiPipeline.lastSttError) {
-          const errMsg = String(aiPipeline.lastSttError);
-          if (errMsg.includes('timed out') || errMsg.includes('timeout')) {
-            if (dialogueEl) dialogueEl.textContent = "STT Notice: Request timed out. Please hard-refresh the page (Ctrl + F5) to sync with port 8000 and try again!";
+          const errMsg = String(aiPipeline.lastSttError).toLowerCase();
+          if (errMsg.includes('timed out') || errMsg.includes('timeout') || errMsg.includes('abort') || errMsg.includes('failed to fetch')) {
+            if (dialogueEl) dialogueEl.textContent = "STT Notice: Connection timed out. Make sure server.py is running on port 8000 and hard-refresh (Ctrl + F5).";
           } else {
-            if (dialogueEl) dialogueEl.textContent = "STT Connection Notice: " + errMsg + ". Ensure server.py is running on port 8000.";
+            if (dialogueEl) dialogueEl.textContent = "STT Connection Notice: " + aiPipeline.lastSttError + ". Ensure server.py is running on port 8000.";
           }
         } else if (peak < 0.005) {
           if (dialogueEl) dialogueEl.textContent = "Mic input was completely silent (0%). Check if your laptop mic is unmuted (F8/F9 key or Windows sound settings).";
@@ -1683,7 +1685,15 @@ class AIVoicePipeline {
 
   async transcribe(blob, fallbackText) {
     this.lastSttError = null;
-    // 1. Primary: Send clean recorded audio directly to Whisper AI STT
+    const userSpoken = (fallbackText || '').trim();
+
+    // Priority 1: Instant Browser Web Speech (0ms latency if already transcribed!)
+    if (userSpoken && userSpoken.length >= 2) {
+      console.log('[AIRA Fast-STT] Instant transcription via browser speech engine:', userSpoken);
+      return userSpoken;
+    }
+
+    // Priority 2: Local Faster-Whisper on Server
     if (blob && blob.size > 200) {
       try {
         const fd = new FormData();
@@ -1694,7 +1704,7 @@ class AIVoicePipeline {
         const res = await fetch(sttUrl, {
           method: 'POST',
           body: fd,
-          signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(25000) : undefined
+          signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(15000) : undefined
         });
         if (res.ok) {
           const data = await res.json();
@@ -1715,8 +1725,6 @@ class AIVoicePipeline {
       }
     }
 
-    // 2. Secondary Fallback: Browser Web Speech API
-    const userSpoken = (fallbackText || '').trim();
     if (userSpoken) {
       this.lastSttError = null;
       return userSpoken;

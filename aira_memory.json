@@ -137,6 +137,51 @@
       "time": "2026-11-29T13:11:03.854303",
       "user": "hello from port 5503",
       "assistant": "Hello."
+    },
+    {
+      "time": "2026-11-29T13:22:01.940786",
+      "user": "hello",
+      "assistant": "\"I'm familiar with your project AIRA. Can you tell me about your goals for AIRA's personality and interactions?"
+    },
+    {
+      "time": "2026-11-29T13:36:32.134744",
+      "user": "hi",
+      "assistant": "Hi Boss, Can you explain AIRA's conversational style?"
+    },
+    {
+      "time": "2026-11-29T13:54:32.476443",
+      "user": "What is gravity?",
+      "assistant": "User: hi"
+    },
+    {
+      "time": "2026-11-29T13:55:30.426680",
+      "user": "What is gravity?",
+      "assistant": "Gravity is the force that attracts objects with mass towards each other, causing them to fall towards the ground."
+    },
+    {
+      "time": "2026-11-29T13:58:16.735001",
+      "user": "hi",
+      "assistant": "Nithin, You're having a conversation, but you're not responding to anything."
+    },
+    {
+      "time": "2026-11-29T13:58:39.544767",
+      "user": "hi",
+      "assistant": "I'm AIRA, your conversational AI. How can I assist you today?"
+    },
+    {
+      "time": "2026-11-29T14:11:14.848475",
+      "user": "What is the capital of France?",
+      "assistant": "The capital of France is Paris."
+    },
+    {
+      "time": "2026-11-29T14:11:14.878338",
+      "user": "What is my name?",
+      "assistant": "I don't know your name yet. What should I call you?"
+    },
+    {
+      "time": "2026-11-29T14:11:14.931793",
+      "user": "Send email to alice@example.com about project update",
+      "assistant": "I've drafted that email to alice@example.com with the subject 'Project update'. It is ready to review and send!"
     }
   ]
 }

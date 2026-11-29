@@ -48,5 +48,15 @@
     "mailto_url": "mailto:partner@startup.io?subject=Collaboration%20saying%20let%27s%20meet%20next%20tuesday&body=let%27s%20meet%20next%20Tuesday",
     "status": "prepared",
     "created_at": "2026-11-29T12:30:10.590725"
+  },
+  {
+    "id": "task_email_1795941674",
+    "type": "email",
+    "recipient": "alice@example.com",
+    "subject": "Project update",
+    "body": "Hello alice@example.com,\n\nHope you are doing well.\n\nBest regards,\nNithin",
+    "mailto_url": "mailto:alice@example.com?subject=Project%20update&body=Hello%20alice%40example.com%2C%0A%0AHope%20you%20are%20doing%20well.%0A%0ABest%20regards%2C%0ANithin",
+    "status": "prepared",
+    "created_at": "2026-11-29T14:11:14.881337"
   }
 ]

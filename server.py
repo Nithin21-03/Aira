@@ -669,11 +669,24 @@ def speech_to_text(audio: UploadFile = File(...), token: str = Form(None), model
     try:
         wm = get_whisper()
         if wm:
-            segments, _ = wm.transcribe(io.BytesIO(audio_bytes), language="en", beam_size=1, condition_on_previous_text=False)
+            segments, _ = wm.transcribe(
+                io.BytesIO(audio_bytes),
+                language="en",
+                beam_size=1,
+                best_of=1,
+                temperature=0.0,
+                condition_on_previous_text=False
+            )
             whisper_text = " ".join([s.text for s in segments]).strip()
             if not whisper_text:
                 # If language was not pure English, try auto-detection
-                segments, _ = wm.transcribe(io.BytesIO(audio_bytes), beam_size=1, condition_on_previous_text=False)
+                segments, _ = wm.transcribe(
+                    io.BytesIO(audio_bytes),
+                    beam_size=1,
+                    best_of=1,
+                    temperature=0.0,
+                    condition_on_previous_text=False
+                )
                 whisper_text = " ".join([s.text for s in segments]).strip()
             if whisper_text:
                 print(f"[AIRA Whisper STT] Recognized: \"{whisper_text}\"")
@@ -828,14 +841,14 @@ def get_best_ollama_model():
         with urllib.request.urlopen(req, timeout=1.0) as r:
             data = json.loads(r.read().decode("utf-8"))
             installed = [m.get("name", "") for m in data.get("models", [])]
-            # Prioritize Llama 3.2 1B for fastest CPU turnaround with high intelligence & full punchlines
-            for candidate in ["llama3.2:1b", "llama3.2:latest", "llama3.2:3b", "llama3.2", "qwen2.5:0.5b"]:
+            # Prioritize Qwen 2.5 0.5B for lightning-fast sub-2-second CPU replies, then Llama 3.2
+            for candidate in ["qwen2.5:0.5b", "llama3.2:1b", "llama3.2:latest", "llama3.2:3b", "llama3.2"]:
                 for name in installed:
-                    if candidate == name or (candidate in name and "qwen" not in name):
+                    if candidate == name or candidate in name:
                         return name
     except Exception:
         pass
-    return "llama3.2:1b"
+    return "qwen2.5:0.5b"
 
 @app.on_event("startup")
 def startup_event():
@@ -855,7 +868,7 @@ def startup_event():
                 "messages": [{"role": "user", "content": "hi"}],
                 "stream": False,
                 "keep_alive": -1,
-                "options": {"num_predict": 5}
+                "options": {"num_predict": 5, "num_thread": 2}
             }).encode("utf-8")
             req = urllib.request.Request(
                 "http://127.0.0.1:11434/api/chat",
@@ -921,7 +934,7 @@ def chat_completion(payload: dict):
         "You are AIRA, a lightning-fast voice AI companion with persistent memory. "
         + (f"USER MEMORY CONTEXT: {mem_summary}. " if mem_summary else "")
         + (f"\nRETRIEVED CONVERSATION & CHAT MEMORY:\n{retrieved_context}\n" if retrieved_context else "")
-        + "Reply in 1 or 2 concise, complete sentences (maximum 22 words). "
+        + "Reply in 1 crisp, punchy sentence (maximum 16 words). "
         "Answer immediately and directly with zero introductory fluff. "
         "Always use your memory and retrieved conversation history when answering relative or follow-up questions."
     )
@@ -930,8 +943,8 @@ def chat_completion(payload: dict):
         "content": system_content
     }
 
-    # Filter out client-side system messages to keep the clean AIRA persona
-    filtered_history = [m for m in messages if m.get("role") != "system"]
+    # Filter out client-side system messages and keep last 3 turns for instant <0.8s prompt evaluation
+    filtered_history = [m for m in messages if m.get("role") != "system"][-3:]
     chat_messages = [system_msg] + filtered_history
 
     active_model = get_best_ollama_model()
@@ -947,9 +960,11 @@ def chat_completion(payload: dict):
                     "stream": True,
                     "keep_alive": -1,
                     "options": {
-                        "temperature": 0.5,
-                        "num_predict": 75,
-                        "num_thread": 4,
+                        "temperature": 0.35,
+                        "num_predict": 35,
+                        "num_thread": 2,
+                        "top_k": 20,
+                        "top_p": 0.85,
                         "num_ctx": 256
                     }
                 }).encode("utf-8")
@@ -984,9 +999,11 @@ def chat_completion(payload: dict):
             "stream": False,
             "keep_alive": -1,
             "options": {
-                "temperature": 0.5,
-                "num_predict": 75,
-                "num_thread": 4,
+                "temperature": 0.35,
+                "num_predict": 35,
+                "num_thread": 2,
+                "top_k": 20,
+                "top_p": 0.85,
                 "num_ctx": 256
             }
         }).encode("utf-8")
