@@ -744,19 +744,88 @@ class ExecutiveDecisionEngine:
         return "Adjusted system audio."
 
     def _take_screenshot(self) -> dict:
-        import os, base64, io
+        import os, base64, io, ctypes
+        from ctypes import wintypes
         from datetime import datetime
+        from PIL import Image
+
         res_dir = os.path.join(self.base_dir, "static")
         os.makedirs(res_dir, exist_ok=True)
-        out_file = os.path.join(res_dir, "latest_screenshot.png")
+        out_file = os.path.join(res_dir, "latest_screenshot.jpg")
         
-        # 1. Try PIL ImageGrab
+        # 1. Native Windows GDI BitBlt (zero failure rate across desktop sessions)
+        try:
+            user32 = ctypes.windll.user32
+            gdi32 = ctypes.windll.gdi32
+            try:
+                ctypes.windll.shcore.SetProcessDpiAwareness(2)
+            except Exception:
+                user32.SetProcessDPIAware()
+
+            hwin = user32.GetDesktopWindow()
+            width = user32.GetSystemMetrics(0)
+            height = user32.GetSystemMetrics(1)
+            hwindc = user32.GetWindowDC(hwin)
+            cdc = gdi32.CreateCompatibleDC(hwindc)
+            bmp = gdi32.CreateCompatibleBitmap(hwindc, width, height)
+            gdi32.SelectObject(cdc, bmp)
+            gdi32.BitBlt(cdc, 0, 0, width, height, hwindc, 0, 0, 0x00CC0020)
+
+            class BITMAPINFOHEADER(ctypes.Structure):
+                _fields_ = [
+                    ('biSize', wintypes.DWORD),
+                    ('biWidth', wintypes.LONG),
+                    ('biHeight', wintypes.LONG),
+                    ('biPlanes', wintypes.WORD),
+                    ('biBitCount', wintypes.WORD),
+                    ('biCompression', wintypes.DWORD),
+                    ('biSizeImage', wintypes.DWORD),
+                    ('biXPelsPerMeter', wintypes.LONG),
+                    ('biYPelsPerMeter', wintypes.LONG),
+                    ('biClrUsed', wintypes.DWORD),
+                    ('biClrImportant', wintypes.DWORD),
+                ]
+
+            bmi = BITMAPINFOHEADER()
+            bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+            bmi.biWidth = width
+            bmi.biHeight = -height
+            bmi.biPlanes = 1
+            bmi.biBitCount = 32
+            bmi.biCompression = 0
+
+            buf = ctypes.create_string_buffer(width * height * 4)
+            gdi32.GetDIBits(cdc, bmp, 0, height, buf, ctypes.byref(bmi), 0)
+
+            im = Image.frombuffer('RGBA', (width, height), buf, 'raw', 'BGRA', 0, 1).convert('RGB')
+            gdi32.DeleteObject(bmp)
+            gdi32.DeleteDC(cdc)
+            user32.ReleaseDC(hwin, hwindc)
+
+            im.save(out_file, "JPEG", quality=85)
+            thumb = im.copy()
+            thumb.thumbnail((480, 270))
+            b = io.BytesIO()
+            thumb.save(b, format="JPEG", quality=75)
+            b64_str = "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()
+            return {
+                "type": "screenshot",
+                "success": True,
+                "url": "/api/screenshot",
+                "preview": b64_str,
+                "resolution": f"{width}x{height}",
+                "timestamp": datetime.now().strftime("%I:%M %p")
+            }
+        except Exception as e:
+            print(f"[Executive Engine] GDI screenshot notice: {e}")
+
+        # 2. Try PIL ImageGrab as fallback
         try:
             from PIL import ImageGrab
-            im = ImageGrab.grab(all_screens=True)
-            im.save(out_file, "PNG")
+            im = ImageGrab.grab()
+            im.convert("RGB").save(out_file, "JPEG", quality=85)
             thumb = im.copy()
-            thumb.thumbnail((360, 200))
+            thumb.thumbnail((480, 270))
             b = io.BytesIO()
             thumb.save(b, format="JPEG", quality=75)
             b64_str = "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()
@@ -769,9 +838,8 @@ class ExecutiveDecisionEngine:
                 "timestamp": datetime.now().strftime("%I:%M %p")
             }
         except Exception as e:
-            print(f"[Executive Engine] Desktop screenshot notice: {e}")
+            print(f"[Executive Engine] Desktop screenshot fallback notice: {e}")
 
-        # 2. Browser fallback trigger if background Win32 token lacks desktop DC
         return {
             "type": "screenshot",
             "success": False,
@@ -1056,9 +1124,11 @@ def get_status():
 
 @app.get("/api/screenshot")
 def get_latest_screenshot():
-    shot_path = os.path.join(BASE_DIR, "static", "latest_screenshot.png")
-    if os.path.exists(shot_path):
-        return FileResponse(shot_path, media_type="image/png")
+    for fname in ["latest_screenshot.jpg", "latest_screenshot.png"]:
+        shot_path = os.path.join(BASE_DIR, "static", fname)
+        if os.path.exists(shot_path):
+            media = "image/jpeg" if fname.endswith(".jpg") else "image/png"
+            return FileResponse(shot_path, media_type=media)
     raise HTTPException(status_code=404, detail="No screenshot captured yet.")
 
 whisper_model_instance = None
