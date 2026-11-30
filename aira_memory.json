@@ -9,21 +9,6 @@
   ],
   "recent_chats": [
     {
-      "time": "2026-11-26T11:47:45.602676",
-      "user": "Hello AIRA, my name is Nithin and I am building an AI companion called AIRA.",
-      "assistant": "I'm familiar with your project AIRA. Can you tell me about your goals for AIRA's personality and interactions?"
-    },
-    {
-      "time": "2026-11-26T11:47:53.244519",
-      "user": "What is my name?",
-      "assistant": "Nithin."
-    },
-    {
-      "time": "2026-11-26T11:47:54.992660",
-      "user": "Remember that my favorite programming language is Python.",
-      "assistant": "I'll use Python for my responses moving forward."
-    },
-    {
       "time": "2026-11-26T11:47:59.785825",
       "user": "What do you remember about me?",
       "assistant": "You are Nithin, and I remember you're working on an AI companion called AIRA."
@@ -462,6 +447,66 @@
       "time": "2026-11-30T22:27:34.836306",
       "user": "search for quantum computing",
       "assistant": "Searching Google for 'quantum computing'."
+    },
+    {
+      "time": "2026-11-30T22:30:54.019463",
+      "user": "open calculator",
+      "assistant": "Launched Calculator on your desktop."
+    },
+    {
+      "time": "2026-11-30T22:31:05.011645",
+      "user": "open notepad",
+      "assistant": "Launched Notepad on your desktop."
+    },
+    {
+      "time": "2026-11-30T22:31:38.244765",
+      "user": "open downloads",
+      "assistant": "Opened Downloads Folder for you."
+    },
+    {
+      "time": "2026-11-30T22:34:55.816668",
+      "user": "open notepad",
+      "assistant": "Launched Notepad on your desktop."
+    },
+    {
+      "time": "2026-11-30T22:35:03.881740",
+      "user": "close notepad",
+      "assistant": "Successfully closed Notepad (2 process instances terminated)."
+    },
+    {
+      "time": "2026-11-30T22:49:05.795376",
+      "user": "open calculater",
+      "assistant": "Attempting to launch Calculater."
+    },
+    {
+      "time": "2026-11-30T22:49:47.691237",
+      "user": "open calculator",
+      "assistant": "Launched Calculator on your desktop."
+    },
+    {
+      "time": "2026-11-30T22:50:02.267751",
+      "user": "open notepad",
+      "assistant": "Launched Notepad on your desktop."
+    },
+    {
+      "time": "2026-11-30T22:56:05.255962",
+      "user": "open calculater",
+      "assistant": "Launched Calculator on your desktop."
+    },
+    {
+      "time": "2026-11-30T22:56:07.278921",
+      "user": "open notepad",
+      "assistant": "Launched Notepad on your desktop."
+    },
+    {
+      "time": "2026-11-30T22:56:09.342817",
+      "user": "close calculater",
+      "assistant": "Successfully closed Calculator (1 process instances terminated)."
+    },
+    {
+      "time": "2026-11-30T22:56:09.377295",
+      "user": "close notepad",
+      "assistant": "Successfully closed Notepad (1 process instances terminated)."
     }
   ]
 }

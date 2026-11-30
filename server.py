@@ -1168,9 +1168,38 @@ class ExecutiveDecisionEngine:
                 print(f"[Executive Engine] Clear notes error: {e}")
 
     def _open_target(self, target: str) -> dict:
-        t = (target or "").strip().lower()
+        raw_t = (target or "").strip().lower()
         import webbrowser
         import subprocess
+
+        # Normalize common variations / typos
+        t = raw_t
+        if any(c in t for c in ["calculat", "calcy", "calc"]):
+            t = "calculator"
+        elif any(c in t for c in ["notepade", "notepad", "note pad"]):
+            t = "notepad"
+        elif any(c in t for c in ["paint", "mspaint"]):
+            t = "paint"
+        elif any(c in t for c in ["explorer", "files", "file manager"]):
+            t = "explorer"
+        elif any(c in t for c in ["taskmgr", "task manager", "taskmanager"]):
+            t = "task manager"
+        elif any(c in t for c in ["vscode", "vs code", "code editor"]):
+            t = "vscode"
+        elif any(c in t for c in ["terminal", "command prompt", "cmd"]):
+            t = "cmd"
+        elif any(c in t for c in ["powershell", "pwsh"]):
+            t = "powershell"
+        elif any(c in t for c in ["chrome", "google chrome"]):
+            t = "chrome"
+        elif any(c in t for c in ["edge", "microsoft edge"]):
+            t = "edge"
+        elif any(c in t for c in ["settings", "windows settings"]):
+            t = "settings"
+        elif any(c in t for c in ["control panel", "control"]):
+            t = "control panel"
+        elif any(c in t for c in ["spotify"]):
+            t = "spotify"
 
         # 1. System Folders
         home = os.path.expanduser("~")
@@ -1191,7 +1220,7 @@ class ExecutiveDecisionEngine:
         if t in folders:
             path, name, icon = folders[t]
             try:
-                os.startfile(path)
+                subprocess.Popen(f'explorer.exe "{path}"', shell=True)
                 return {
                     "type": "open_app",
                     "kind": "folder",
@@ -1204,58 +1233,27 @@ class ExecutiveDecisionEngine:
             except Exception as e:
                 return {"type": "open_app", "success": False, "target_name": name, "feedback": f"Failed to open {name}: {e}"}
 
-        # 2. Native Applications
+        # 2. Native Applications (Executed via Windows Shell 'start' for visible interactive GUI desktop windows)
         native_apps = {
-            "notepad": (["notepad.exe"], "Notepad", "📝", "app"),
-            "calculator": (["calc.exe"], "Calculator", "🧮", "uri_or_app", "calc:"),
-            "calc": (["calc.exe"], "Calculator", "🧮", "uri_or_app", "calc:"),
-            "paint": (["mspaint.exe"], "Paint", "🎨", "app"),
-            "mspaint": (["mspaint.exe"], "Paint", "🎨", "app"),
-            "file explorer": (["explorer.exe"], "File Explorer", "📁", "app"),
-            "explorer": (["explorer.exe"], "File Explorer", "📁", "app"),
-            "files": (["explorer.exe"], "File Explorer", "📁", "app"),
-            "task manager": (["taskmgr.exe"], "Task Manager", "📊", "app"),
-            "taskmgr": (["taskmgr.exe"], "Task Manager", "📊", "app"),
-            "settings": (None, "Windows Settings", "⚙️", "uri", "ms-settings:"),
-            "windows settings": (None, "Windows Settings", "⚙️", "uri", "ms-settings:"),
-            "control panel": (["control.exe"], "Control Panel", "🎛️", "app"),
-            "control": (["control.exe"], "Control Panel", "🎛️", "app"),
-            "terminal": (["cmd.exe", "/c", "start", "wt"], "Windows Terminal", "💻", "cmd_fallback", ["cmd.exe", "/c", "start", "powershell"]),
-            "cmd": (["cmd.exe", "/c", "start", "cmd"], "Command Prompt", "💻", "app"),
-            "command prompt": (["cmd.exe", "/c", "start", "cmd"], "Command Prompt", "💻", "app"),
-            "powershell": (["cmd.exe", "/c", "start", "powershell"], "PowerShell", "💻", "app"),
-            "vs code": (["cmd.exe", "/c", "code"], "VS Code", "🧑‍💻", "app"),
-            "vscode": (["cmd.exe", "/c", "code"], "VS Code", "🧑‍💻", "app"),
-            "visual studio code": (["cmd.exe", "/c", "code"], "VS Code", "🧑‍💻", "app"),
-            "code": (["cmd.exe", "/c", "code"], "VS Code", "🧑‍💻", "app"),
-            "spotify": (None, "Spotify", "🎧", "uri_or_app", "spotify:"),
-            "chrome": (["cmd.exe", "/c", "start", "chrome"], "Google Chrome", "🌐", "app"),
-            "google chrome": (["cmd.exe", "/c", "start", "chrome"], "Google Chrome", "🌐", "app"),
-            "edge": (["cmd.exe", "/c", "start", "msedge"], "Microsoft Edge", "🌐", "app"),
-            "microsoft edge": (["cmd.exe", "/c", "start", "msedge"], "Microsoft Edge", "🌐", "app"),
+            "notepad": ("cmd.exe /c start notepad", "Notepad", "📝"),
+            "calculator": ("cmd.exe /c start calc", "Calculator", "🧮"),
+            "paint": ("cmd.exe /c start mspaint", "Paint", "🎨"),
+            "explorer": ("cmd.exe /c start explorer", "File Explorer", "📁"),
+            "task manager": ("cmd.exe /c start taskmgr", "Task Manager", "📊"),
+            "settings": ("cmd.exe /c start ms-settings:", "Windows Settings", "⚙️"),
+            "control panel": ("cmd.exe /c start control", "Control Panel", "🎛️"),
+            "cmd": ("cmd.exe /c start cmd", "Command Prompt", "💻"),
+            "powershell": ("cmd.exe /c start powershell", "PowerShell", "💻"),
+            "vscode": ("cmd.exe /c start code", "VS Code", "🧑‍💻"),
+            "spotify": ("cmd.exe /c start spotify:", "Spotify", "🎧"),
+            "chrome": ("cmd.exe /c start chrome", "Google Chrome", "🌐"),
+            "edge": ("cmd.exe /c start msedge", "Microsoft Edge", "🌐"),
         }
 
         if t in native_apps:
-            info = native_apps[t]
-            cmd = info[0]
-            name = info[1]
-            icon = info[2]
-            mode = info[3]
+            cmd_str, name, icon = native_apps[t]
             try:
-                if mode == "uri" or (mode == "uri_or_app" and len(info) > 4):
-                    uri = info[4]
-                    try:
-                        os.startfile(uri)
-                    except Exception:
-                        if cmd:
-                            subprocess.Popen(cmd)
-                elif mode == "cmd_fallback":
-                    try:
-                        subprocess.Popen(cmd)
-                    except Exception:
-                        subprocess.Popen(info[4])
-                else:
-                    subprocess.Popen(cmd)
+                subprocess.Popen(cmd_str, shell=True)
                 return {
                     "type": "open_app",
                     "kind": "application",
@@ -1297,7 +1295,7 @@ class ExecutiveDecisionEngine:
                 url, name, icon = websites[matched_web]
             else:
                 try:
-                    subprocess.Popen(["cmd.exe", "/c", "start", t])
+                    subprocess.Popen(f'cmd.exe /c start {t}', shell=True)
                     return {
                         "type": "open_app",
                         "kind": "application",
@@ -1310,7 +1308,7 @@ class ExecutiveDecisionEngine:
                     return {"type": "open_app", "success": False, "target_name": t, "feedback": f"Could not find application or website '{t}'."}
 
         try:
-            webbrowser.open(url)
+            subprocess.Popen(f'cmd.exe /c start "" "{url}"', shell=True)
             return {
                 "type": "open_app",
                 "kind": "website",
@@ -1324,28 +1322,40 @@ class ExecutiveDecisionEngine:
             return {"type": "open_app", "success": False, "target_name": name, "feedback": f"Error opening {name}: {e}"}
 
     def _close_application(self, target_app: str) -> dict:
-        t = (target_app or "").strip().lower()
+        raw_t = (target_app or "").strip().lower()
         import psutil
+
+        t = raw_t
+        if any(c in t for c in ["calculat", "calcy", "calc"]):
+            t = "calculator"
+        elif any(c in t for c in ["notepade", "notepad", "note pad"]):
+            t = "notepad"
+        elif any(c in t for c in ["paint", "mspaint"]):
+            t = "paint"
+        elif any(c in t for c in ["explorer", "files"]):
+            t = "explorer"
+        elif any(c in t for c in ["taskmgr", "task manager"]):
+            t = "task manager"
+        elif any(c in t for c in ["vscode", "vs code", "code"]):
+            t = "vscode"
+        elif any(c in t for c in ["chrome", "google chrome"]):
+            t = "chrome"
+        elif any(c in t for c in ["edge", "microsoft edge"]):
+            t = "edge"
+        elif any(c in t for c in ["spotify"]):
+            t = "spotify"
 
         name_map = {
             "notepad": ["notepad.exe"],
-            "calculator": ["calculatorapp.exe", "calculator.exe"],
-            "calc": ["calculatorapp.exe", "calculator.exe"],
+            "calculator": ["calculatorapp.exe", "calculator.exe", "calc.exe"],
             "paint": ["mspaint.exe", "paint.exe"],
-            "mspaint": ["mspaint.exe"],
             "chrome": ["chrome.exe"],
-            "google chrome": ["chrome.exe"],
             "edge": ["msedge.exe"],
-            "microsoft edge": ["msedge.exe"],
             "spotify": ["spotify.exe"],
             "task manager": ["taskmgr.exe"],
-            "taskmgr": ["taskmgr.exe"],
             "cmd": ["cmd.exe"],
-            "command prompt": ["cmd.exe"],
             "powershell": ["powershell.exe"],
-            "vs code": ["code.exe"],
-            "vscode": ["code.exe"],
-            "code": ["code.exe"]
+            "vscode": ["code.exe"]
         }
 
         targets = name_map.get(t, [f"{t}.exe", t])
