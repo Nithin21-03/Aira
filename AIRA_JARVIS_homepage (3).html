@@ -904,6 +904,18 @@ function renderTaskCard(task) {
       </div>
       <span style="font-size:10px;color:#7cb2ce;">✓ Live Network I/O Telemetry</span>
     `;
+  } else if (task.type === 'time_date') {
+    html = `
+      <div class="task-card-hdr">
+        <span>🕒 AIRA CHRONO: SYSTEM TIME & DATE</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div style="text-align:center;margin:12px 0;">
+        <div style="font-size:32px;font-weight:700;color:#4df3ff;font-family:monospace;letter-spacing:1.5px;text-shadow:0 0 12px rgba(77,243,255,0.4);">${task.time}</div>
+        <div style="font-size:13px;color:#a9d8ef;margin-top:4px;">${task.date}</div>
+      </div>
+      <span style="font-size:10px;color:#7cb2ce;">✓ Live Windows System Clock</span>
+    `;
   } else {
     html = `
       <div class="task-card-hdr">

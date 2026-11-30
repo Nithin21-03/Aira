@@ -342,6 +342,66 @@
       "time": "2026-11-30T19:07:09.852991",
       "user": "Check network status",
       "assistant": "Network is Online with 413 milliseconds latency."
+    },
+    {
+      "time": "2026-11-30T15:52:58.161039",
+      "user": "whats my ram status",
+      "assistant": "90%"
+    },
+    {
+      "time": "2026-11-30T15:53:20.614800",
+      "user": "whats on my display",
+      "assistant": "I'm not sure what you mean with \"on my display.\" Could you please provide more context or clarify your question?"
+    },
+    {
+      "time": "2026-11-30T15:53:40.638035",
+      "user": "open youtube and play techno gamerz",
+      "assistant": "Opening Youtube for you now!"
+    },
+    {
+      "time": "2026-11-30T15:53:58.941567",
+      "user": "mute",
+      "assistant": "Toggled system mute."
+    },
+    {
+      "time": "2026-11-30T15:54:09.822030",
+      "user": "unmute",
+      "assistant": "Toggled system unmute."
+    },
+    {
+      "time": "2026-11-30T15:54:30.369440",
+      "user": "reduce volume to 50%",
+      "assistant": "Reduced volume to 50%."
+    },
+    {
+      "time": "2026-11-30T15:56:23.105612",
+      "user": "whats my battery status",
+      "assistant": "Your battery is at 100% and plugged in charging."
+    },
+    {
+      "time": "2026-11-30T15:56:23.221623",
+      "user": "whats my battery status?",
+      "assistant": "Your battery is at 100% and plugged in charging."
+    },
+    {
+      "time": "2026-11-30T15:56:23.332730",
+      "user": "how is my battery",
+      "assistant": "Your battery is at 100% and plugged in charging."
+    },
+    {
+      "time": "2026-11-30T15:56:23.353799",
+      "user": "what time is it",
+      "assistant": "It is currently 03:56 PM."
+    },
+    {
+      "time": "2026-11-30T15:56:23.373571",
+      "user": "what day is today",
+      "assistant": "Today is Monday, November 30, 2026."
+    },
+    {
+      "time": "2026-11-30T15:56:35.661631",
+      "user": "Tell me my exact laptop battery level right now",
+      "assistant": "Your battery is at 100% and plugged in charging."
     }
   ]
 }

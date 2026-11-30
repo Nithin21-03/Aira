@@ -438,16 +438,51 @@ class ExecutiveDecisionEngine:
                     "feedback": wiki_data.get("feedback")
                 }
 
-        # 5d. System Hardware Monitor
-        if any(k in p_lower for k in ["check system", "system status", "system stats", "check battery", "battery percentage", "how is my battery", "battery level", "cpu usage", "ram usage", "check ram", "hardware status", "pc stats", "check pc"]):
+        # 5d-1. Real-Time Battery Telemetry
+        if re.search(r'\b(battery|charging|charge percentage|power plugged|battery level|battery status|laptop battery|is it charging|plugged in)\b', p_lower):
             sys_data = self._get_system_stats()
-            charging_str = " and charging" if sys_data.get("charging") else ""
-            batt_info = f", and battery is at {sys_data['battery']}%{charging_str}" if sys_data.get("battery") is not None else ""
-            feedback = f"CPU is at {sys_data['cpu']}%, RAM is at {sys_data['ram']}%{batt_info}."
+            charging_str = " and plugged in charging" if sys_data.get("charging") else " on battery power"
+            if sys_data.get("battery") is not None:
+                feedback = f"Your battery is at {sys_data['battery']}%{charging_str}."
+            else:
+                feedback = "Desktop PC detected with direct AC power."
             return {
                 "is_task": True,
                 "task_type": "system_status",
                 "details": sys_data,
+                "feedback": feedback
+            }
+
+        # 5d-2. Real-Time CPU & RAM Telemetry
+        if re.search(r'\b(cpu usage|processor load|cpu load|ram usage|memory usage|check ram|check cpu|check system|system status|system stats|hardware status|pc stats|check pc)\b', p_lower):
+            sys_data = self._get_system_stats()
+            charging_str = " (charging)" if sys_data.get("charging") else ""
+            batt_info = f", and battery at {sys_data['battery']}%{charging_str}" if sys_data.get("battery") is not None else ""
+            if "cpu" in p_lower or "processor" in p_lower:
+                feedback = f"CPU load is currently at {sys_data['cpu']}%."
+            elif "ram" in p_lower or "memory" in p_lower:
+                feedback = f"RAM usage is currently at {sys_data['ram']}%."
+            else:
+                feedback = f"CPU is at {sys_data['cpu']}%, RAM is at {sys_data['ram']}%{batt_info}."
+            return {
+                "is_task": True,
+                "task_type": "system_status",
+                "details": sys_data,
+                "feedback": feedback
+            }
+
+        # 5d-3. Real-Time Clock & Date
+        if re.search(r'\b(what time is it|what is the time|current time|whats the time|what date is it|what is today\'?s date|what day is today|what day is it|current date|today\'?s date|what is the date)\b', p_lower):
+            from datetime import datetime
+            now_dt = datetime.now()
+            if any(k in p_lower for k in ["date", "day"]):
+                feedback = f"Today is {now_dt.strftime('%A, %B %d, %Y')}."
+            else:
+                feedback = f"It is currently {now_dt.strftime('%I:%M %p')}."
+            return {
+                "is_task": True,
+                "task_type": "time_date",
+                "details": {"type": "time_date", "time": now_dt.strftime("%I:%M %p"), "date": now_dt.strftime("%A, %B %d, %Y")},
                 "feedback": feedback
             }
 
@@ -1398,18 +1433,38 @@ def chat_completion(payload: dict):
             "source": "model_2_executive_task_engine"
         }
 
-    # Model 1: Conversational Brain (Talk & Analyze) with Retrieved Memory
+    # Model 1: Conversational Brain (Talk & Analyze) with Retrieved Memory & Ground Truth
     mem_summary = get_memory_prompt_summary()
     mem_retrieval = retrieve_relevant_memory(user_prompt)
     retrieved_context = mem_retrieval.get("prompt_context", "")
 
+    from datetime import datetime
+    import psutil
+    now_dt = datetime.now()
+    time_str = now_dt.strftime("%I:%M %p")
+    date_str = now_dt.strftime("%A, %B %d, %Y")
+    batt_info = psutil.sensors_battery()
+    batt_str = f"{round(batt_info.percent)}% ({'Plugged in / Charging' if batt_info.power_plugged else 'Battery'})" if batt_info else "AC Connected"
+    cpu_str = f"{round(psutil.cpu_percent(interval=None))}%"
+    ram_str = f"{round(psutil.virtual_memory().percent)}%"
+
+    ground_truth = (
+        f"REAL-TIME SYSTEM STATE (GROUND TRUTH):\n"
+        f"- Current Time: {time_str}\n"
+        f"- Current Date: {date_str}\n"
+        f"- Actual Battery Level: {batt_str}\n"
+        f"- CPU Usage: {cpu_str}, RAM Usage: {ram_str}\n"
+    )
+
     system_content = (
-        "You are AIRA, a lightning-fast voice AI companion with persistent memory. "
-        + (f"USER MEMORY CONTEXT: {mem_summary}. " if mem_summary else "")
-        + (f"\nRETRIEVED CONVERSATION & CHAT MEMORY:\n{retrieved_context}\n" if retrieved_context else "")
-        + "Reply in 1 crisp, punchy sentence (maximum 16 words). "
-        "Answer immediately and directly with zero introductory fluff. "
-        "Always use your memory and retrieved conversation history when answering relative or follow-up questions."
+        "You are AIRA, a lightning-fast voice AI companion on Windows 11.\n"
+        f"{ground_truth}"
+        + (f"USER MEMORY CONTEXT: {mem_summary}.\n" if mem_summary else "")
+        + (f"RETRIEVED CONVERSATION & CHAT MEMORY:\n{retrieved_context}\n" if retrieved_context else "")
+        + "CRITICAL RULES:\n"
+        "1. Always give true, factual information. Never fabricate hardware stats, battery numbers, or dates.\n"
+        "2. If asked about battery, time, date, or hardware, strictly state the REAL-TIME SYSTEM STATE above.\n"
+        "3. Reply in 1 crisp, punchy sentence (maximum 16 words). Zero fluff or repetition."
     )
     system_msg = {
         "role": "system",
