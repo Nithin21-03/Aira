@@ -2102,6 +2102,7 @@ def add_note_api(payload: dict):
 if __name__ == "__main__":
     import uvicorn
     import subprocess
+    import socket
     # Auto-release port 8000 if a previous instance was still running
     try:
         out = subprocess.check_output('netstat -ano | findstr :8000 | findstr LISTENING', shell=True).decode()
@@ -2113,5 +2114,23 @@ if __name__ == "__main__":
                     subprocess.run(f"taskkill /F /PID {pid}", shell=True, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     except Exception:
         pass
-    print("Starting AIRA JARVIS Server on http://localhost:8000...")
-    uvicorn.run(app, host="0.0.0.0", port=8000, reload=False, workers=1, access_log=False)
+
+    # True Dual-Stack Socket: binds to :: with IPV6_V6ONLY=0 to accept both IPv4 (127.0.0.1) and IPv6 (localhost / ::1)
+    sockets = []
+    try:
+        s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        s.bind(('::', 8000))
+        s.listen(256)
+        sockets.append(s)
+        print("Starting AIRA JARVIS Server on dual-stack port 8000 (http://127.0.0.1:8000 and http://localhost:8000)...")
+    except Exception as e:
+        print(f"Dual-stack bind notice ({e}), falling back to standard socket...")
+        sockets = None
+
+    config = uvicorn.Config(app, host="0.0.0.0", port=8000, reload=False, workers=1, access_log=False)
+    server = uvicorn.Server(config)
+    if sockets:
+        server.run(sockets=sockets)
+    else:
+        server.run()
