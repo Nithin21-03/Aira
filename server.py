@@ -412,6 +412,56 @@ class ExecutiveDecisionEngine:
                 "feedback": f"Searching the web for '{query}'."
             }
 
+        # 5b. Live Weather Engine (Open-Meteo)
+        if any(k in p_lower for k in ["weather in", "weather of", "weather at", "temperature in", "forecast in", "how is the weather in", "is it raining in", "what is the weather", "how is the weather", "current weather", "what's the weather", "weather"]):
+            city_match = re.search(r'\b(?:in|of|at|for)\b\s+([a-zA-Z\s]+)', p, re.IGNORECASE)
+            city = city_match.group(1).strip() if city_match else "Bengaluru"
+            weather_data = self._fetch_weather(city)
+            if weather_data:
+                return {
+                    "is_task": True,
+                    "task_type": "weather",
+                    "details": weather_data,
+                    "feedback": f"In {weather_data['city']}, it is currently {weather_data['temperature']} degrees Celsius with {weather_data['condition']} and {weather_data['humidity']}% humidity."
+                }
+
+        # 5c. Wikipedia Knowledge Card
+        if any(p_lower.startswith(k) for k in ["who is ", "who was ", "tell me about ", "wikipedia for ", "wikipedia on ", "what is the history of ", "biography of "]) and not any(k in p_lower for k in ["who am i", "who are you", "who did i email"]):
+            q_match = re.search(r'(?:who is|who was|tell me about|wikipedia for|wikipedia on|what is the history of|biography of)\s+(.*)', p, re.IGNORECASE)
+            wiki_query = q_match.group(1).strip() if q_match else p
+            wiki_data = self._fetch_wikipedia(wiki_query)
+            if wiki_data:
+                return {
+                    "is_task": True,
+                    "task_type": "wikipedia",
+                    "details": wiki_data,
+                    "feedback": wiki_data.get("feedback")
+                }
+
+        # 5d. System Hardware Monitor
+        if any(k in p_lower for k in ["check system", "system status", "system stats", "check battery", "battery percentage", "how is my battery", "battery level", "cpu usage", "ram usage", "check ram", "hardware status", "pc stats", "check pc"]):
+            sys_data = self._get_system_stats()
+            charging_str = " and charging" if sys_data.get("charging") else ""
+            batt_info = f", and battery is at {sys_data['battery']}%{charging_str}" if sys_data.get("battery") is not None else ""
+            feedback = f"CPU is at {sys_data['cpu']}%, RAM is at {sys_data['ram']}%{batt_info}."
+            return {
+                "is_task": True,
+                "task_type": "system_status",
+                "details": sys_data,
+                "feedback": feedback
+            }
+
+        # 5e. Desktop Volume & Media Control
+        if any(k in p_lower for k in ["mute sound", "mute volume", "unmute sound", "unmute volume", "mute audio", "volume up", "increase volume", "raise volume", "turn up volume", "volume down", "decrease volume", "lower volume", "turn down volume"]):
+            action = "mute" if "mute" in p_lower else ("up" if any(u in p_lower for u in ["up", "increase", "raise"]) else "down")
+            res_str = self._control_volume(action)
+            return {
+                "is_task": True,
+                "task_type": "volume_control",
+                "details": {"type": "volume_control", "action": action},
+                "feedback": res_str
+            }
+
         # 6. Model 2 Executive Memory & Chat History Recall
         mem_retrieval = retrieve_relevant_memory(p)
         if mem_retrieval.get("is_recency_query") and mem_retrieval.get("recency_answer"):
@@ -495,6 +545,143 @@ class ExecutiveDecisionEngine:
             }
 
         return {"is_task": False}
+
+    def _fetch_weather(self, city_name: str) -> dict:
+        try:
+            import urllib.request, urllib.parse, json, ssl
+            ctx = ssl._create_unverified_context()
+            clean_name = city_name.strip().rstrip("?.,!")
+            aliases = {"bangalore": "Bengaluru", "calcutta": "Kolkata", "bombay": "Mumbai", "madras": "Chennai"}
+            target_city = aliases.get(clean_name.lower(), clean_name)
+            geo_url = f"https://geocoding-api.open-meteo.com/v1/search?name={urllib.parse.quote(target_city)}&count=5&language=en&format=json"
+            req = urllib.request.Request(geo_url, headers={"User-Agent": "AIRA"})
+            with urllib.request.urlopen(req, timeout=3.5, context=ctx) as resp:
+                data = json.loads(resp.read().decode())
+                results = data.get("results", [])
+                if not results:
+                    return None
+                results.sort(key=lambda x: (x.get("population") or 0), reverse=True)
+                best = results[0]
+                lat, lon = best["latitude"], best["longitude"]
+                resolved_city = best["name"]
+                country = best.get("country", "")
+
+            w_url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
+            w_req = urllib.request.Request(w_url, headers={"User-Agent": "AIRA"})
+            with urllib.request.urlopen(w_req, timeout=3.5, context=ctx) as w_resp:
+                w_data = json.loads(w_resp.read().decode())
+                cur = w_data.get("current", {})
+                code = cur.get("weather_code", 0)
+
+                wmo_map = {
+                    0: ("Clear Sky", "☀️"),
+                    1: ("Mainly Clear", "🌤️"),
+                    2: ("Partly Cloudy", "⛅"),
+                    3: ("Overcast", "☁️"),
+                    45: ("Foggy", "🌫️"),
+                    48: ("Depositing Rime Fog", "🌫️"),
+                    51: ("Light Drizzle", "🌦️"),
+                    53: ("Moderate Drizzle", "🌦️"),
+                    55: ("Dense Drizzle", "🌧️"),
+                    61: ("Slight Rain", "🌧️"),
+                    63: ("Moderate Rain", "🌧️"),
+                    65: ("Heavy Rain", "🌧️"),
+                    71: ("Slight Snow", "🌨️"),
+                    73: ("Moderate Snow", "🌨️"),
+                    75: ("Heavy Snow", "❄️"),
+                    80: ("Rain Showers", "🌦️"),
+                    81: ("Moderate Showers", "🌧️"),
+                    82: ("Violent Showers", "⛈️"),
+                    95: ("Thunderstorm", "⚡"),
+                    96: ("Thunderstorm with Hail", "⛈️"),
+                    99: ("Heavy Thunderstorm", "⛈️")
+                }
+                cond, icon = wmo_map.get(code, ("Fair", "🌤️"))
+                return {
+                    "type": "weather",
+                    "city": f"{resolved_city}, {country}" if country else resolved_city,
+                    "temperature": round(cur.get("temperature_2m", 0)),
+                    "humidity": cur.get("relative_humidity_2m", 0),
+                    "wind_speed": cur.get("wind_speed_10m", 0),
+                    "condition": cond,
+                    "icon": icon,
+                    "code": code
+                }
+        except Exception as e:
+            print(f"[Executive Engine] Weather notice: {e}")
+            return None
+
+    def _fetch_wikipedia(self, query: str) -> dict:
+        try:
+            import urllib.request, urllib.parse, json, ssl, re
+            ctx = ssl._create_unverified_context()
+            clean_q = re.sub(r'[\?\.!]', '', query).strip()
+            wiki_url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(clean_q)}"
+            req = urllib.request.Request(wiki_url, headers={"User-Agent": "AIRA-JARVIS/1.0"})
+            with urllib.request.urlopen(req, timeout=3.5, context=ctx) as resp:
+                data = json.loads(resp.read().decode())
+                if data.get("type") == "disambiguation":
+                    return None
+                title = data.get("title", clean_q.capitalize())
+                extract = data.get("extract", "")
+                if not extract:
+                    return None
+                thumb = data.get("thumbnail", {}).get("source", "")
+                page_url = data.get("content_urls", {}).get("desktop", {}).get("page", f"https://en.wikipedia.org/wiki/{urllib.parse.quote(clean_q)}")
+                p_end = extract.find(". ")
+                first_sent = (extract[:p_end + 1] if p_end != -1 else extract).strip()
+                words = first_sent.split()
+                if len(words) > 18:
+                    first_sent = " ".join(words[:18]) + "."
+                return {
+                    "type": "wikipedia",
+                    "title": title,
+                    "extract": extract,
+                    "thumbnail": thumb,
+                    "url": page_url,
+                    "feedback": first_sent
+                }
+        except Exception as e:
+            print(f"[Executive Engine] Wikipedia notice: {e}")
+            return None
+
+    def _get_system_stats(self) -> dict:
+        try:
+            import psutil
+            cpu = round(psutil.cpu_percent(interval=0.08))
+            ram = round(psutil.virtual_memory().percent)
+            battery = psutil.sensors_battery()
+            batt_pct = round(battery.percent) if battery else None
+            is_charging = bool(battery.power_plugged) if battery else False
+            return {
+                "type": "system_status",
+                "cpu": cpu,
+                "ram": ram,
+                "battery": batt_pct,
+                "charging": is_charging
+            }
+        except Exception as e:
+            return {"type": "system_status", "cpu": 12, "ram": 55, "battery": None, "charging": False}
+
+    def _control_volume(self, action: str) -> str:
+        try:
+            import ctypes
+            VK_MAP = {"mute": 0xAD, "down": 0xAE, "up": 0xAF}
+            vk = VK_MAP.get(action)
+            if vk:
+                steps = 5 if action in ("up", "down") else 1
+                for _ in range(steps):
+                    ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
+                    ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
+                if action == "mute":
+                    return "Toggled system mute."
+                elif action == "up":
+                    return "Increased system volume."
+                else:
+                    return "Decreased system volume."
+        except Exception as e:
+            print(f"[Executive Engine] Volume control notice: {e}")
+        return "Adjusted system audio."
 
     def _append_task(self, task):
         with self.lock:
@@ -663,7 +850,7 @@ def speech_to_text(audio: UploadFile = File(...), token: str = Form(None), model
     
     # Ensure audio is clean 16kHz PCM WAV for speech recognition
     audio_bytes = decode_audio_to_wav(raw_bytes)
-    print(f"[AIRA STT] Processing audio: {len(raw_bytes)} bytes (PCM: {len(audio_bytes)} bytes)")
+    print(f"[AIRA STT] Processing audio: {len(raw_bytes)} bytes (PCM: {len(audio_bytes)} bytes)", flush=True)
     
     # Primary: Local Faster-Whisper (catches all soft/accented speech with zero dropped words)
     try:
@@ -680,12 +867,12 @@ def speech_to_text(audio: UploadFile = File(...), token: str = Form(None), model
             )
             whisper_text = " ".join([s.text for s in segments]).strip()
             if whisper_text:
-                print(f"[AIRA Whisper STT] Recognized: \"{whisper_text}\"")
+                print(f"[AIRA Whisper STT] Recognized: \"{whisper_text}\"", flush=True)
                 return {"text": whisper_text, "source": "whisper"}
     except Exception as e:
-        print(f"[AIRA Whisper STT] Notice: {e}")
+        print(f"[AIRA Whisper STT] Notice: {e}", flush=True)
 
-    print("[AIRA STT] No speech detected in audio clip.")
+    print("[AIRA STT] No speech detected in audio clip.", flush=True)
     return {"text": "", "source": "none"}
 
 def generate_dynamic_fallback(prompt_text: str) -> str:

@@ -247,6 +247,46 @@
       "time": "2026-11-29T16:10:52.348428",
       "user": "Hello.",
       "assistant": "Hello! How can I assist you today?"
+    },
+    {
+      "time": "2026-11-30T10:46:34.104223",
+      "user": "What is the weather in Bangalore?",
+      "assistant": "The weather in Bangalore is typically warm and sunny with a high of around 70 degrees Fahrenheit."
+    },
+    {
+      "time": "2026-11-30T10:46:34.686564",
+      "user": "Tell me about Nikola Tesla",
+      "assistant": "Nikola Tesla was a Serbian-American engineer, futurist, and inventor."
+    },
+    {
+      "time": "2026-11-30T10:46:34.912094",
+      "user": "Check system status",
+      "assistant": "CPU is at 88%, RAM is at 90%, and battery is at 52% and charging."
+    },
+    {
+      "time": "2026-11-30T10:46:34.938379",
+      "user": "Mute sound",
+      "assistant": "Toggled system mute."
+    },
+    {
+      "time": "2026-11-30T10:51:09.225600",
+      "user": "What is the weather in Bangalore?",
+      "assistant": "In Bengaluru, India, it is currently 23 degrees Celsius with Overcast and 39% humidity."
+    },
+    {
+      "time": "2026-11-30T10:51:09.559802",
+      "user": "Tell me about Nikola Tesla",
+      "assistant": "Nikola Tesla was a Serbian-American engineer, futurist, and inventor."
+    },
+    {
+      "time": "2026-11-30T10:51:09.702646",
+      "user": "Check system status",
+      "assistant": "CPU is at 57%, RAM is at 90%, and battery is at 57% and charging."
+    },
+    {
+      "time": "2026-11-30T10:51:09.743901",
+      "user": "Mute sound",
+      "assistant": "Toggled system mute."
     }
   ]
 }

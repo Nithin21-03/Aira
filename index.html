@@ -310,19 +310,23 @@ h1{margin:2.2vh 0 2.2vh -.04em;font-weight:100;font-size:clamp(52px,5.1vw,104px)
   }
 })();
 
-// Universal AIRA API Endpoint Resolver (supports port 8000, Live Server port 5503/5500, or file:///)
+// Universal AIRA API Endpoint Resolver (strictly uses IPv4 127.0.0.1 to eliminate IPv6 ::1 localhost resolution hang on Windows)
 function getAiraApiUrl(endpoint) {
-  if (window.location.protocol !== 'file:' && window.location.port === '8000') {
+  if (window.location.protocol !== 'file:' && window.location.hostname === '127.0.0.1' && window.location.port === '8000') {
     return endpoint;
   }
-  const host = (window.location.hostname === 'localhost') ? 'localhost' : '127.0.0.1';
-  return `http://${host}:8000${endpoint}`;
+  return `http://127.0.0.1:8000${endpoint}`;
+}
+
+// Normalize localhost:8000 to 127.0.0.1:8000 to eliminate Windows IPv6 latency & socket drops
+if (window.location.hostname === 'localhost' && window.location.port === '8000') {
+  window.location.replace(`http://127.0.0.1:8000${window.location.pathname}${window.location.search}`);
 }
 
 // Auto-redirect to local server when opened via file:/// for secure context & optimal audio access
 if (window.location.protocol === 'file:') {
   fetch('http://127.0.0.1:8000/api/status', { mode: 'cors' })
-    .then(r => { if (r.ok) window.location.href = 'http://localhost:8000'; })
+    .then(r => { if (r.ok) window.location.href = 'http://127.0.0.1:8000'; })
     .catch(() => {});
 }
 const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -663,6 +667,90 @@ function renderTaskCard(task) {
       </div>
       <div class="task-card-body"><ul style="padding-left:18px;margin:4px 0;">${list || 'No emails found.'}</ul></div>
       <span style="font-size:10px;color:#7cb2ce;">✓ Stored in aira_tasks.json</span>
+    `;
+  } else if (task.type === 'weather') {
+    html = `
+      <div class="task-card-hdr">
+        <span>⚡ LIVE WEATHER METRICS</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;margin:8px 0;">
+        <span style="font-size:36px;">${task.icon || '☀️'}</span>
+        <div>
+          <div style="font-size:20px;font-weight:600;color:#4df3ff;">${task.temperature}°C</div>
+          <div style="font-size:12px;color:#a9d8ef;">${task.condition} in <b>${task.city}</b></div>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:11px;color:#7cb2ce;border-top:1px solid rgba(77,243,255,0.2);padding-top:6px;margin-top:4px;">
+        <span>💧 Humidity: <b>${task.humidity}%</b></span>
+        <span>💨 Wind: <b>${task.wind_speed} km/h</b></span>
+      </div>
+      <span style="font-size:10px;color:#7cb2ce;display:block;margin-top:6px;">✓ Zero-Key Open-Meteo Satellite Feed</span>
+    `;
+  } else if (task.type === 'wikipedia') {
+    const thumbHtml = task.thumbnail ? `<img src="${task.thumbnail}" style="width:58px;height:58px;border-radius:6px;object-fit:cover;border:1px solid #00d2ff;flex-shrink:0;">` : '';
+    html = `
+      <div class="task-card-hdr">
+        <span>⚡ WIKIPEDIA KNOWLEDGE HUD</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div style="display:flex;gap:10px;margin:8px 0;align-items:flex-start;">
+        ${thumbHtml}
+        <div style="flex:1;">
+          <div style="font-size:14px;font-weight:600;color:#4df3ff;margin-bottom:3px;">${task.title}</div>
+          <div class="task-card-body" style="font-size:11px;line-height:1.35;max-height:85px;overflow-y:auto;">${task.extract}</div>
+        </div>
+      </div>
+      <a href="${task.url}" target="_blank" class="task-card-btn">📖 Open Full Wikipedia Article</a>
+    `;
+  } else if (task.type === 'system_status') {
+    const battStr = (task.battery !== null && task.battery !== undefined) ? `
+      <div style="margin-top:6px;">
+        <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:2px;">
+          <span>🔋 Battery:</span><b>${task.battery}% ${task.charging ? '⚡ (Charging)' : ''}</b>
+        </div>
+        <div style="background:rgba(255,255,255,0.1);height:6px;border-radius:3px;overflow:hidden;">
+          <div style="width:${task.battery}%;height:100%;background:${task.battery < 20 ? '#ff4d4d' : '#00ffd2'};border-radius:3px;"></div>
+        </div>
+      </div>
+    ` : '';
+    html = `
+      <div class="task-card-hdr">
+        <span>⚡ HARDWARE TELEMETRY HUD</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div style="margin:8px 0;">
+        <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:2px;">
+          <span>⚡ CPU Load:</span><b>${task.cpu}%</b>
+        </div>
+        <div style="background:rgba(255,255,255,0.1);height:6px;border-radius:3px;overflow:hidden;margin-bottom:6px;">
+          <div style="width:${task.cpu}%;height:100%;background:#4df3ff;border-radius:3px;"></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:2px;">
+          <span>💾 Memory (RAM):</span><b>${task.ram}%</b>
+        </div>
+        <div style="background:rgba(255,255,255,0.1);height:6px;border-radius:3px;overflow:hidden;">
+          <div style="width:${task.ram}%;height:100%;background:#00d2ff;border-radius:3px;"></div>
+        </div>
+        ${battStr}
+      </div>
+      <span style="font-size:10px;color:#7cb2ce;">✓ Live Windows Telemetry</span>
+    `;
+  } else if (task.type === 'volume_control') {
+    const icon = task.action === 'mute' ? '🔇' : (task.action === 'up' ? '🔊' : '🔉');
+    html = `
+      <div class="task-card-hdr">
+        <span>⚡ AUDIO OUTPUT CONTROL</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;margin:10px 0;">
+        <span style="font-size:32px;">${icon}</span>
+        <div>
+          <div style="font-size:14px;font-weight:600;color:#4df3ff;">Action: ${task.action.toUpperCase()}</div>
+          <div style="font-size:12px;color:#a9d8ef;">Windows Audio Subsystem Updated</div>
+        </div>
+      </div>
+      <span style="font-size:10px;color:#7cb2ce;">✓ Hardware Virtual Key Event Dispatched</span>
     `;
   } else {
     html = `
