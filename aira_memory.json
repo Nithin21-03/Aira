@@ -287,6 +287,31 @@
       "time": "2026-11-30T10:51:09.743901",
       "user": "Mute sound",
       "assistant": "Toggled system mute."
+    },
+    {
+      "time": "2026-11-30T18:57:42.341465",
+      "user": "Take a screenshot",
+      "assistant": "Desktop screenshot captured."
+    },
+    {
+      "time": "2026-11-30T18:57:47.613059",
+      "user": "Give me tech news",
+      "assistant": "Here are the top trending tech headlines."
+    },
+    {
+      "time": "2026-11-30T18:57:47.674958",
+      "user": "Turn off screen",
+      "assistant": "Display power suspended."
+    },
+    {
+      "time": "2026-11-30T18:57:50.324319",
+      "user": "What apps are running?",
+      "assistant": "Detected 6 active applications."
+    },
+    {
+      "time": "2026-11-30T18:57:51.522053",
+      "user": "Check network status",
+      "assistant": "Network is Online with 732 milliseconds latency."
     }
   ]
 }
