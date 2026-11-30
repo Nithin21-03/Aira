@@ -613,6 +613,75 @@ function renderTaskCard(task) {
       <a href="${task.url}" target="_blank" class="task-card-btn">🌐 Open ${task.name}</a>
     `;
     try { window.open(task.url, '_blank'); } catch(e) {}
+  } else if (task.type === 'open_app') {
+    const isWeb = task.kind === 'website';
+    html = `
+      <div class="task-card-hdr">
+        <span>⚡ SYSTEM ACTION: ${isWeb ? 'WEB LAUNCH' : (task.kind === 'folder' ? 'FOLDER OPENED' : 'APPLICATION LAUNCHED')}</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;margin:10px 0;">
+        <span style="font-size:32px;">${task.icon || '🚀'}</span>
+        <div>
+          <div style="font-size:14px;font-weight:600;color:#4df3ff;">${task.target_name || task.name}</div>
+          <div style="font-size:12px;color:#a9d8ef;">${task.feedback || 'Executed on Host OS'}</div>
+        </div>
+      </div>
+      <span style="font-size:10px;color:#7cb2ce;">✓ Native Host Process Executed</span>
+    `;
+  } else if (task.type === 'close_app') {
+    html = `
+      <div class="task-card-hdr">
+        <span>⚡ SYSTEM ACTION: APPLICATION TERMINATED</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;margin:10px 0;">
+        <span style="font-size:32px;">🛑</span>
+        <div>
+          <div style="font-size:14px;font-weight:600;color:#ff4d4d;">${task.target_name}</div>
+          <div style="font-size:12px;color:#a9d8ef;">${task.feedback || 'Process instances terminated.'}</div>
+        </div>
+      </div>
+      <span style="font-size:10px;color:#7cb2ce;">✓ Psutil Native Process Termination</span>
+    `;
+  } else if (task.type === 'media_control') {
+    const mIcon = task.action === 'play_pause' ? '⏯️' : (task.action === 'next' ? '⏭️' : (task.action === 'prev' ? '⏮️' : '⏹️'));
+    html = `
+      <div class="task-card-hdr">
+        <span>⚡ HARDWARE MEDIA EVENT</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;margin:10px 0;">
+        <span style="font-size:32px;">${mIcon}</span>
+        <div>
+          <div style="font-size:14px;font-weight:600;color:#4df3ff;">${task.feedback || 'Media Playback Updated'}</div>
+          <div style="font-size:12px;color:#a9d8ef;">Action: ${task.action.toUpperCase()}</div>
+        </div>
+      </div>
+      <span style="font-size:10px;color:#7cb2ce;">✓ Win32 Virtual Key Event Dispatched</span>
+    `;
+  } else if (task.type === 'shell_exec') {
+    const isSuccess = task.exit_code === 0;
+    html = `
+      <div class="task-card-hdr">
+        <span>⚡ HOLOGRAPHIC TERMINAL EXECUTION</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div style="margin:8px 0;">
+        <div style="font-size:11px;color:#7cb2ce;margin-bottom:4px;">Command: <code style="color:#4df3ff;">${task.cmd}</code> (Code: ${task.exit_code})</div>
+        <pre style="background:rgba(0,15,30,0.8);border:1px solid rgba(77,243,255,0.3);border-radius:4px;padding:8px;font-size:11px;color:${isSuccess ? '#a9d8ef' : '#ff7a7a'};max-height:140px;overflow-y:auto;white-space:pre-wrap;font-family:monospace;margin:0;">${task.output || '(No output)'}</pre>
+      </div>
+      <span style="font-size:10px;color:#7cb2ce;">✓ Subprocess Host Execution</span>
+    `;
+  } else if (task.type === 'clear_notes') {
+    html = `
+      <div class="task-card-hdr">
+        <span>⚡ BRAIN ACTION: NOTES CLEARED</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div class="task-card-body">All saved notes have been cleared from memory.</div>
+      <span style="font-size:10px;color:#7cb2ce;">✓ Persistent Storage Reset</span>
+    `;
   } else if (task.type === 'note') {
     html = `
       <div class="task-card-hdr">
@@ -1145,17 +1214,10 @@ async function handleMicClick() {
 
       if (!userText || !userText.trim()) {
         const peak = aiPipeline.maxRms || 0;
-        if (aiPipeline.lastSttError) {
-          const errMsg = String(aiPipeline.lastSttError).toLowerCase();
-          if (errMsg.includes('timed out') || errMsg.includes('timeout') || errMsg.includes('abort') || errMsg.includes('failed to fetch')) {
-            if (dialogueEl) dialogueEl.textContent = "STT Notice: Connection timed out. Make sure server.py is running on port 8000 and hard-refresh (Ctrl + F5).";
-          } else {
-            if (dialogueEl) dialogueEl.textContent = "STT Connection Notice: " + aiPipeline.lastSttError + ". Ensure server.py is running on port 8000.";
-          }
-        } else if (peak < 0.005) {
-          if (dialogueEl) dialogueEl.textContent = "Mic input was completely silent (0%). Check if your laptop mic is unmuted (F8/F9 key or Windows sound settings).";
+        if (peak < 0.005) {
+          if (dialogueEl) dialogueEl.textContent = "Mic input was quiet. Please check your mic or speak closer 🎙️";
         } else {
-          if (dialogueEl) dialogueEl.textContent = "Whisper didn't catch words clearly. Tap the mic to try again!";
+          if (dialogueEl) dialogueEl.textContent = "Didn't catch that clearly. Tap mic to speak or type a prompt! 🎙️";
         }
         setState('idle');
         return;
@@ -2055,7 +2117,7 @@ class AIVoicePipeline {
         const res = await fetch(sttUrl, {
           method: 'POST',
           body: fd,
-          signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(20000) : undefined
+          signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(6000) : undefined
         });
         if (res.ok) {
           const data = await res.json();

@@ -402,6 +402,66 @@
       "time": "2026-11-30T15:56:35.661631",
       "user": "Tell me my exact laptop battery level right now",
       "assistant": "Your battery is at 100% and plugged in charging."
+    },
+    {
+      "time": "2026-11-30T22:12:50.650424",
+      "user": "whats the battery status",
+      "assistant": "Your battery is at 100% and plugged in charging."
+    },
+    {
+      "time": "2026-11-30T22:13:10.263926",
+      "user": "whats my battery status",
+      "assistant": "Your battery is at 100% on battery power."
+    },
+    {
+      "time": "2026-11-30T22:13:49.614999",
+      "user": "where is taj mahal",
+      "assistant": "Taj Mahal is located in the Indian state of Agra."
+    },
+    {
+      "time": "2026-11-30T22:27:21.152712",
+      "user": "open notepad",
+      "assistant": "Launched Notepad on your desktop."
+    },
+    {
+      "time": "2026-11-30T22:27:22.225389",
+      "user": "close notepad",
+      "assistant": "Successfully closed Notepad (1 process instances terminated)."
+    },
+    {
+      "time": "2026-11-30T22:27:23.316510",
+      "user": "play music",
+      "assistant": "Toggled media play/pause."
+    },
+    {
+      "time": "2026-11-30T22:27:23.409219",
+      "user": "run command whoami",
+      "assistant": "Command executed with exit code 0."
+    },
+    {
+      "time": "2026-11-30T22:27:23.427467",
+      "user": "take a note remember project deadline",
+      "assistant": "I've saved that note for you: 'take a note remember project deadline'."
+    },
+    {
+      "time": "2026-11-30T22:27:23.444268",
+      "user": "clear my notes",
+      "assistant": "I have cleared all your saved notes."
+    },
+    {
+      "time": "2026-11-30T22:27:23.555352",
+      "user": "whats my battery status",
+      "assistant": "Your battery is at 100% and plugged in charging."
+    },
+    {
+      "time": "2026-11-30T22:27:34.758900",
+      "user": "play believer on youtube",
+      "assistant": "Playing 'believer' on YouTube."
+    },
+    {
+      "time": "2026-11-30T22:27:34.836306",
+      "user": "search for quantum computing",
+      "assistant": "Searching Google for 'quantum computing'."
     }
   ]
 }

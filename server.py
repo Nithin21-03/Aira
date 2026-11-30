@@ -16,21 +16,24 @@ app = FastAPI(title="AIRA Voice Assistant Server")
 # Allow full CORS and Chrome Private Network Access (PNA) for browser access (including file:/// origins)
 @app.middleware("http")
 async def cors_and_pna_middleware(request, call_next):
-    origin = request.headers.get("origin") or "*"
+    origin = request.headers.get("origin")
+    allow_origin = origin if origin and origin != "null" else "*"
     # Handle CORS / Chrome Private Network Access preflights
     if request.method == "OPTIONS":
         response = Response(status_code=200)
-        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Origin"] = allow_origin
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS, HEAD, PATCH"
         response.headers["Access-Control-Allow-Headers"] = "*"
-        response.headers["Access-Control-Allow-Credentials"] = "true"
+        if allow_origin != "*":
+            response.headers["Access-Control-Allow-Credentials"] = "true"
         if "access-control-request-private-network" in request.headers:
             response.headers["Access-Control-Allow-Private-Network"] = "true"
         return response
 
     response = await call_next(request)
-    response.headers["Access-Control-Allow-Origin"] = origin
-    response.headers["Access-Control-Allow-Credentials"] = "true"
+    response.headers["Access-Control-Allow-Origin"] = allow_origin
+    if allow_origin != "*":
+        response.headers["Access-Control-Allow-Credentials"] = "true"
     response.headers["Access-Control-Allow-Private-Network"] = "true"
     return response
 
@@ -337,6 +340,13 @@ class ExecutiveDecisionEngine:
             }
             self._append_task(task_entry)
             
+            # Immediately launch default email client on host OS
+            import webbrowser
+            try:
+                webbrowser.open(mailto_url)
+            except Exception as e:
+                print(f"[AIRA Exec] Mailto launch notice: {e}")
+            
             return {
                 "is_task": True,
                 "task_type": "email",
@@ -381,36 +391,99 @@ class ExecutiveDecisionEngine:
                 "feedback": "You don't have any notes saved yet."
             }
 
-        # 4. Open Website / Desktop App Task
-        sites = {
-            "youtube": "https://www.youtube.com",
-            "google": "https://www.google.com",
-            "github": "https://www.github.com",
-            "gmail": "https://mail.google.com",
-            "twitter": "https://twitter.com",
-            "reddit": "https://www.reddit.com",
-            "linkedin": "https://www.linkedin.com"
-        }
-        for site_key, site_url in sites.items():
-            if f"open {site_key}" in p_lower or f"launch {site_key}" in p_lower:
-                return {
-                    "is_task": True,
-                    "task_type": "open_url",
-                    "details": {"type": "open_url", "name": site_key.capitalize(), "url": site_url},
-                    "feedback": f"Opening {site_key.capitalize()} for you now!"
-                }
-
-        # 5. Search Web Task
-        if p_lower.startswith(("search for", "google for", "search web for", "look up")):
-            q_match = re.search(r'(?:search for|google for|search web for|look up)\s+(.*)', p, re.IGNORECASE)
-            query = q_match.group(1).strip() if q_match else p
-            search_url = f"https://www.google.com/search?q={urllib.parse.quote(query)}"
+        # 3b. Clear Notes Task
+        if any(k in p_lower for k in ["clear notes", "clear my notes", "delete my notes", "delete all notes", "reset notes", "erase notes"]):
+            self._clear_notes()
             return {
                 "is_task": True,
-                "task_type": "web_search",
-                "details": {"type": "web_search", "query": query, "url": search_url},
-                "feedback": f"Searching the web for '{query}'."
+                "task_type": "clear_notes",
+                "details": {"type": "clear_notes"},
+                "feedback": "I have cleared all your saved notes."
             }
+
+        # 4a. Close Desktop Application
+        close_match = re.search(r'\b(?:close|quit|kill|exit|terminate|shut down)\s+(?:the\s+)?([a-zA-Z0-9_\-\.\s]+?)(?:\s+(?:app|application|window|program))?$', p_lower)
+        if close_match and not any(k in p_lower for k in ["close to", "quit it", "exit out of here", "shut down pc", "shut down computer"]):
+            target_app = close_match.group(1).strip()
+            if target_app and target_app not in ["it", "this", "notes", "all", "timer"]:
+                res = self._close_application(target_app)
+                if res.get("matched"):
+                    return {
+                        "is_task": True,
+                        "task_type": "close_app",
+                        "details": res,
+                        "feedback": res.get("feedback")
+                    }
+
+        # 4b. Media Playback Controls
+        if re.search(r'\b(play music|pause music|resume music|toggle music|stop music|next song|next track|skip song|skip track|previous song|previous track|prev song)\b', p_lower):
+            media_res = self._control_media(p_lower)
+            return {
+                "is_task": True,
+                "task_type": "media_control",
+                "details": media_res,
+                "feedback": media_res.get("feedback")
+            }
+
+        # 4c. YouTube Play / Video Search
+        yt_match = re.search(r'\b(?:play|search for|listen to)\s+(.+?)\s+(?:on|in)\s+youtube\b', p_lower) or re.search(r'\byoutube\s+(?:play|search for|listen to)\s+(.+)\b', p_lower)
+        if yt_match:
+            yt_query = yt_match.group(1).strip()
+            yt_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote(yt_query)}"
+            import webbrowser
+            try:
+                webbrowser.open(yt_url)
+            except Exception as e:
+                print(f"[AIRA Exec] YouTube open error: {e}")
+            return {
+                "is_task": True,
+                "task_type": "open_url",
+                "details": {"type": "open_url", "name": f"YouTube: {yt_query}", "url": yt_url},
+                "feedback": f"Playing '{yt_query}' on YouTube."
+            }
+
+        # 4d. Safe Shell Command Execution
+        shell_match = re.search(r'^(?:run command|execute command|terminal command|run in terminal|execute in terminal|shell command|run|execute)\s+[`"\'\s]*(dir|ls|ipconfig|whoami|hostname|date\s*/t|time\s*/t|systeminfo|ping\s+[\w\.\-]+|echo\s+[^\&\|\<\>]+|git\s+status|git\s+branch|tasklist|ver|set|wmic\s+[^\&\|\<\>]+)[`"\'\s]*$', p, re.IGNORECASE)
+        if shell_match or (p_lower.startswith(("run command ", "execute command ", "shell ")) and not any(k in p_lower for k in ["delete", "format", "rmdir", "del ", "shutdown", "reg ", "taskkill", "drop "])):
+            cmd_to_run = shell_match.group(1).strip() if shell_match else re.sub(r'^(?:run command|execute command|shell)\s+', '', p, flags=re.IGNORECASE).strip()
+            exec_res = self._execute_shell_command(cmd_to_run)
+            return {
+                "is_task": True,
+                "task_type": "shell_exec",
+                "details": exec_res,
+                "feedback": exec_res.get("feedback")
+            }
+
+        # 4e. Launching Desktop Applications & Websites & System Folders
+        open_match = re.search(r'^(?:open|launch|start)\s+(?:the\s+)?([a-zA-Z0-9_\-\.\s]+?)(?:\s+(?:app|application|folder|website|tab|program))?$', p_lower)
+        if open_match and not any(k in p_lower for k in ["open url", "open link"]):
+            target = open_match.group(1).strip()
+            res = self._open_target(target)
+            if res.get("success"):
+                return {
+                    "is_task": True,
+                    "task_type": "open_app",
+                    "details": res,
+                    "feedback": res.get("feedback")
+                }
+
+        # 5. Search Web Task (with direct browser launch!)
+        if p_lower.startswith(("search for ", "google for ", "search web for ", "look up ", "google ", "search ")):
+            q_match = re.search(r'^(?:search for|google for|search web for|look up|google|search)\s+(.*)', p, re.IGNORECASE)
+            query = q_match.group(1).strip() if q_match else p
+            if query and query not in ["the web", "web", "something"]:
+                search_url = f"https://www.google.com/search?q={urllib.parse.quote(query)}"
+                import webbrowser
+                try:
+                    webbrowser.open(search_url)
+                except Exception as e:
+                    print(f"[AIRA Exec] Browser open error: {e}")
+                return {
+                    "is_task": True,
+                    "task_type": "web_search",
+                    "details": {"type": "web_search", "query": query, "url": search_url},
+                    "feedback": f"Searching Google for '{query}'."
+                }
 
         # 5b. Live Weather Engine (Open-Meteo)
         if any(k in p_lower for k in ["weather in", "weather of", "weather at", "temperature in", "forecast in", "how is the weather in", "is it raining in", "what is the weather", "how is the weather", "current weather", "what's the weather", "weather"]):
@@ -1085,6 +1158,313 @@ class ExecutiveDecisionEngine:
 
     def load_notes(self):
         return self._load_notes()
+
+    def _clear_notes(self):
+        with self.lock:
+            try:
+                with open(self.notes_file, "w", encoding="utf-8") as f:
+                    json.dump([], f, indent=2)
+            except Exception as e:
+                print(f"[Executive Engine] Clear notes error: {e}")
+
+    def _open_target(self, target: str) -> dict:
+        t = (target or "").strip().lower()
+        import webbrowser
+        import subprocess
+
+        # 1. System Folders
+        home = os.path.expanduser("~")
+        folders = {
+            "downloads": (os.path.join(home, "Downloads"), "Downloads Folder", "📂"),
+            "my downloads": (os.path.join(home, "Downloads"), "Downloads Folder", "📂"),
+            "documents": (os.path.join(home, "Documents"), "Documents Folder", "📁"),
+            "my documents": (os.path.join(home, "Documents"), "Documents Folder", "📁"),
+            "desktop": (os.path.join(home, "Desktop"), "Desktop Folder", "🖥️"),
+            "desktop folder": (os.path.join(home, "Desktop"), "Desktop Folder", "🖥️"),
+            "pictures": (os.path.join(home, "Pictures"), "Pictures Folder", "🖼️"),
+            "my pictures": (os.path.join(home, "Pictures"), "Pictures Folder", "🖼️"),
+            "music": (os.path.join(home, "Music"), "Music Folder", "🎵"),
+            "videos": (os.path.join(home, "Videos"), "Videos Folder", "🎬"),
+            "c drive": ("C:\\", "Local Disk (C:)", "💽"),
+            "c:": ("C:\\", "Local Disk (C:)", "💽"),
+        }
+        if t in folders:
+            path, name, icon = folders[t]
+            try:
+                os.startfile(path)
+                return {
+                    "type": "open_app",
+                    "kind": "folder",
+                    "success": True,
+                    "target_name": name,
+                    "path": path,
+                    "icon": icon,
+                    "feedback": f"Opened {name} for you."
+                }
+            except Exception as e:
+                return {"type": "open_app", "success": False, "target_name": name, "feedback": f"Failed to open {name}: {e}"}
+
+        # 2. Native Applications
+        native_apps = {
+            "notepad": (["notepad.exe"], "Notepad", "📝", "app"),
+            "calculator": (["calc.exe"], "Calculator", "🧮", "uri_or_app", "calc:"),
+            "calc": (["calc.exe"], "Calculator", "🧮", "uri_or_app", "calc:"),
+            "paint": (["mspaint.exe"], "Paint", "🎨", "app"),
+            "mspaint": (["mspaint.exe"], "Paint", "🎨", "app"),
+            "file explorer": (["explorer.exe"], "File Explorer", "📁", "app"),
+            "explorer": (["explorer.exe"], "File Explorer", "📁", "app"),
+            "files": (["explorer.exe"], "File Explorer", "📁", "app"),
+            "task manager": (["taskmgr.exe"], "Task Manager", "📊", "app"),
+            "taskmgr": (["taskmgr.exe"], "Task Manager", "📊", "app"),
+            "settings": (None, "Windows Settings", "⚙️", "uri", "ms-settings:"),
+            "windows settings": (None, "Windows Settings", "⚙️", "uri", "ms-settings:"),
+            "control panel": (["control.exe"], "Control Panel", "🎛️", "app"),
+            "control": (["control.exe"], "Control Panel", "🎛️", "app"),
+            "terminal": (["cmd.exe", "/c", "start", "wt"], "Windows Terminal", "💻", "cmd_fallback", ["cmd.exe", "/c", "start", "powershell"]),
+            "cmd": (["cmd.exe", "/c", "start", "cmd"], "Command Prompt", "💻", "app"),
+            "command prompt": (["cmd.exe", "/c", "start", "cmd"], "Command Prompt", "💻", "app"),
+            "powershell": (["cmd.exe", "/c", "start", "powershell"], "PowerShell", "💻", "app"),
+            "vs code": (["cmd.exe", "/c", "code"], "VS Code", "🧑‍💻", "app"),
+            "vscode": (["cmd.exe", "/c", "code"], "VS Code", "🧑‍💻", "app"),
+            "visual studio code": (["cmd.exe", "/c", "code"], "VS Code", "🧑‍💻", "app"),
+            "code": (["cmd.exe", "/c", "code"], "VS Code", "🧑‍💻", "app"),
+            "spotify": (None, "Spotify", "🎧", "uri_or_app", "spotify:"),
+            "chrome": (["cmd.exe", "/c", "start", "chrome"], "Google Chrome", "🌐", "app"),
+            "google chrome": (["cmd.exe", "/c", "start", "chrome"], "Google Chrome", "🌐", "app"),
+            "edge": (["cmd.exe", "/c", "start", "msedge"], "Microsoft Edge", "🌐", "app"),
+            "microsoft edge": (["cmd.exe", "/c", "start", "msedge"], "Microsoft Edge", "🌐", "app"),
+        }
+
+        if t in native_apps:
+            info = native_apps[t]
+            cmd = info[0]
+            name = info[1]
+            icon = info[2]
+            mode = info[3]
+            try:
+                if mode == "uri" or (mode == "uri_or_app" and len(info) > 4):
+                    uri = info[4]
+                    try:
+                        os.startfile(uri)
+                    except Exception:
+                        if cmd:
+                            subprocess.Popen(cmd)
+                elif mode == "cmd_fallback":
+                    try:
+                        subprocess.Popen(cmd)
+                    except Exception:
+                        subprocess.Popen(info[4])
+                else:
+                    subprocess.Popen(cmd)
+                return {
+                    "type": "open_app",
+                    "kind": "application",
+                    "success": True,
+                    "target_name": name,
+                    "icon": icon,
+                    "feedback": f"Launched {name} on your desktop."
+                }
+            except Exception as e:
+                return {"type": "open_app", "success": False, "target_name": name, "feedback": f"Could not launch {name}: {e}"}
+
+        # 3. Web Destinations
+        websites = {
+            "youtube": ("https://www.youtube.com", "YouTube", "▶️"),
+            "google": ("https://www.google.com", "Google", "🔍"),
+            "github": ("https://www.github.com", "GitHub", "🐙"),
+            "gmail": ("https://mail.google.com", "Gmail", "✉️"),
+            "twitter": ("https://x.com", "X / Twitter", "🐦"),
+            "x": ("https://x.com", "X", "🐦"),
+            "reddit": ("https://www.reddit.com", "Reddit", "🤖"),
+            "linkedin": ("https://www.linkedin.com", "LinkedIn", "💼"),
+            "netflix": ("https://www.netflix.com", "Netflix", "🍿"),
+            "chatgpt": ("https://chatgpt.com", "ChatGPT", "🤖"),
+            "whatsapp": ("https://web.whatsapp.com", "WhatsApp Web", "💬"),
+            "instagram": ("https://www.instagram.com", "Instagram", "📷"),
+            "wikipedia": ("https://www.wikipedia.org", "Wikipedia", "📚"),
+            "amazon": ("https://www.amazon.com", "Amazon", "📦"),
+        }
+
+        if t in websites:
+            url, name, icon = websites[t]
+        elif "." in t and not " " in t:
+            url = f"https://{t}" if not t.startswith("http") else t
+            name = t.capitalize()
+            icon = "🌐"
+        else:
+            matched_web = next((k for k in websites if k in t), None)
+            if matched_web:
+                url, name, icon = websites[matched_web]
+            else:
+                try:
+                    subprocess.Popen(["cmd.exe", "/c", "start", t])
+                    return {
+                        "type": "open_app",
+                        "kind": "application",
+                        "success": True,
+                        "target_name": t.capitalize(),
+                        "icon": "⚡",
+                        "feedback": f"Attempting to launch {t.capitalize()}."
+                    }
+                except Exception:
+                    return {"type": "open_app", "success": False, "target_name": t, "feedback": f"Could not find application or website '{t}'."}
+
+        try:
+            webbrowser.open(url)
+            return {
+                "type": "open_app",
+                "kind": "website",
+                "success": True,
+                "target_name": name,
+                "url": url,
+                "icon": icon,
+                "feedback": f"Opening {name} in your browser."
+            }
+        except Exception as e:
+            return {"type": "open_app", "success": False, "target_name": name, "feedback": f"Error opening {name}: {e}"}
+
+    def _close_application(self, target_app: str) -> dict:
+        t = (target_app or "").strip().lower()
+        import psutil
+
+        name_map = {
+            "notepad": ["notepad.exe"],
+            "calculator": ["calculatorapp.exe", "calculator.exe"],
+            "calc": ["calculatorapp.exe", "calculator.exe"],
+            "paint": ["mspaint.exe", "paint.exe"],
+            "mspaint": ["mspaint.exe"],
+            "chrome": ["chrome.exe"],
+            "google chrome": ["chrome.exe"],
+            "edge": ["msedge.exe"],
+            "microsoft edge": ["msedge.exe"],
+            "spotify": ["spotify.exe"],
+            "task manager": ["taskmgr.exe"],
+            "taskmgr": ["taskmgr.exe"],
+            "cmd": ["cmd.exe"],
+            "command prompt": ["cmd.exe"],
+            "powershell": ["powershell.exe"],
+            "vs code": ["code.exe"],
+            "vscode": ["code.exe"],
+            "code": ["code.exe"]
+        }
+
+        targets = name_map.get(t, [f"{t}.exe", t])
+        protected = ["python.exe", "ollama.exe", "conhost.exe", "server.py", "explorer.exe", "svchost.exe", "system"]
+
+        closed_count = 0
+        display_name = t.capitalize()
+        for p in psutil.process_iter(['pid', 'name']):
+            try:
+                pname = (p.info['name'] or '').lower()
+                if any(prot in pname for prot in protected):
+                    continue
+                if any(tgt == pname or (len(tgt) > 3 and tgt in pname) for tgt in targets):
+                    p.terminate()
+                    closed_count += 1
+            except Exception:
+                pass
+
+        if closed_count > 0:
+            return {
+                "type": "close_app",
+                "matched": True,
+                "target_name": display_name,
+                "count": closed_count,
+                "feedback": f"Successfully closed {display_name} ({closed_count} process instances terminated)."
+            }
+        else:
+            return {
+                "type": "close_app",
+                "matched": True,
+                "target_name": display_name,
+                "count": 0,
+                "feedback": f"No active instances of {display_name} found running."
+            }
+
+    def _control_media(self, p_lower: str) -> dict:
+        import ctypes
+        import time
+        VK_MEDIA_NEXT_TRACK = 0xB0
+        VK_MEDIA_PREV_TRACK = 0xB1
+        VK_MEDIA_STOP = 0xB2
+        VK_MEDIA_PLAY_PAUSE = 0xB3
+
+        if any(k in p_lower for k in ["next", "skip"]):
+            code = VK_MEDIA_NEXT_TRACK
+            action = "next"
+            feedback = "Skipped to next track."
+        elif any(k in p_lower for k in ["previous", "prev", "back"]):
+            code = VK_MEDIA_PREV_TRACK
+            action = "prev"
+            feedback = "Returned to previous track."
+        elif any(k in p_lower for k in ["stop"]):
+            code = VK_MEDIA_STOP
+            action = "stop"
+            feedback = "Stopped media playback."
+        else:
+            code = VK_MEDIA_PLAY_PAUSE
+            action = "play_pause"
+            feedback = "Toggled media play/pause."
+
+        try:
+            ctypes.windll.user32.keybd_event(code, 0, 0, 0)
+            time.sleep(0.05)
+            ctypes.windll.user32.keybd_event(code, 0, 2, 0)
+            return {
+                "type": "media_control",
+                "action": action,
+                "feedback": feedback
+            }
+        except Exception as e:
+            return {
+                "type": "media_control",
+                "action": action,
+                "feedback": f"Media key dispatch notice: {e}"
+            }
+
+    def _execute_shell_command(self, cmd: str) -> dict:
+        import subprocess
+        c = (cmd or "").strip()
+        c_lower = c.lower()
+
+        destructive = ["format", "del /", "del c:", "rmdir /s", "rmdir /q", "reg delete", "diskpart", "shutdown /s", "shutdown -s", "drop database"]
+        if any(d in c_lower for d in destructive):
+            return {
+                "type": "shell_exec",
+                "cmd": c,
+                "exit_code": 1,
+                "output": "Execution blocked: Command detected destructive or unauthorized patterns.",
+                "feedback": "Execution blocked by AIRA Security Protocol: Potentially destructive system command."
+            }
+
+        try:
+            res = subprocess.run(c, shell=True, capture_output=True, text=True, timeout=8)
+            output = (res.stdout or res.stderr or "Command executed successfully with no output.").strip()
+            if len(output) > 2000:
+                output = output[:2000] + "\n... [Output truncated]"
+            return {
+                "type": "shell_exec",
+                "cmd": c,
+                "exit_code": res.returncode,
+                "output": output,
+                "feedback": f"Command executed with exit code {res.returncode}."
+            }
+        except subprocess.TimeoutExpired:
+            return {
+                "type": "shell_exec",
+                "cmd": c,
+                "exit_code": 124,
+                "output": "Command timed out after 8 seconds.",
+                "feedback": "Execution timed out."
+            }
+        except Exception as e:
+            return {
+                "type": "shell_exec",
+                "cmd": c,
+                "exit_code": 1,
+                "output": str(e),
+                "feedback": f"Execution error: {e}"
+            }
 
 executive_engine = ExecutiveDecisionEngine(BASE_DIR)
 
