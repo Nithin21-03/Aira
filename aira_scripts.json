@@ -1,0 +1,14 @@
+[
+  {
+    "name": "verify_enhanced_memory",
+    "display_name": "verify_enhanced_memory.py",
+    "path": "C:\\Users\\nithu\\OneDrive\\Desktop\\AIRA\\verify_enhanced_memory.py",
+    "safe_readonly": true
+  },
+  {
+    "name": "launch_aira",
+    "display_name": "Launch_AIRA.bat",
+    "path": "C:\\Users\\nithu\\OneDrive\\Desktop\\AIRA\\Launch_AIRA.bat",
+    "safe_readonly": false
+  }
+]

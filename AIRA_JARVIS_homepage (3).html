@@ -194,9 +194,11 @@ h1{margin:2.2vh 0 2.2vh -.04em;font-weight:100;font-size:clamp(52px,5.1vw,104px)
 
   <div class="voice">
     <div class="dual-model-pill" id="dual-model-pill" title="AIRA Dual-Brain Coordination Active">
-      <span class="pill-item"><span class="dot-live green"></span> <b>MODEL 1:</b> TALK & ANALYZE (Llama 3.2 1B)</span>
+      <span class="pill-item"><span class="dot-live green" id="model-1-dot"></span> <b>MODEL 1:</b> <span id="model-1-name">CONNECTING...</span></span>
       <span class="pill-sep">·</span>
       <span class="pill-item"><span class="dot-live cyan"></span> <b>MODEL 2:</b> EXECUTIVE TASKS & ACTIONS</span>
+      <span class="pill-sep">·</span>
+      <button id="handsfree-toggle-btn" type="button" style="background:rgba(77,243,255,0.12);border:1px solid rgba(77,243,255,0.35);color:#7cb2ce;border-radius:12px;padding:2px 9px;font-size:10px;cursor:pointer;font-weight:600;letter-spacing:.5px;" title="Toggle Hands-Free 'Hey AIRA' Wake Mode">🎙️ WAKE: OFF</button>
     </div>
     <div id="status" aria-live="polite">IDLE</div>
     <div id="voice-dialogue"></div>
@@ -593,15 +595,26 @@ function renderTaskCard(task) {
 
   let html = '';
   if (task.type === 'email') {
+    const isPending = task.status === 'pending_confirmation';
+    const badgeColor = isPending ? '#ffb84d' : '#00ffd2';
+    const badgeText = isPending ? `PENDING CONFIRMATION (v${task.revision || 1})` : 'SENT';
     html = `
       <div class="task-card-hdr">
-        <span>⚡ MODEL 2 ACTION: EMAIL PREPARED</span>
+        <span>✉️ EMAIL ${isPending ? 'DRAFT' : 'SENT'} <span style="font-size:9px;color:${badgeColor};margin-left:6px;">● ${badgeText}</span></span>
         <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
       </div>
       <div class="task-card-meta"><b>To:</b> ${task.recipient || 'Recipient'}</div>
       <div class="task-card-meta"><b>Subject:</b> ${task.subject || 'No subject'}</div>
-      <div class="task-card-body" style="background:rgba(0,10,25,.4);padding:8px;border-radius:4px;margin-top:4px;">${task.body || ''}</div>
-      <a href="${task.mailto_url || '#'}" target="_blank" class="task-card-btn">✉️ Launch in Email Client</a>
+      <div class="task-card-body" style="background:rgba(0,10,25,.4);padding:8px;border-radius:4px;margin-top:4px;white-space:pre-line;">${task.body || ''}</div>
+      ${isPending ? `
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+          <button class="task-card-btn" onclick="sendPrompt('send it')">✓ Confirm & Send</button>
+          <button class="task-card-btn" style="background:rgba(77,243,255,0.12);" onclick="sendPrompt('make it shorter')">✂️ Shorter</button>
+          <button class="task-card-btn" style="background:rgba(77,243,255,0.12);" onclick="sendPrompt('make it warmer')">💛 Warmer</button>
+          <button class="task-card-btn" style="background:rgba(77,243,255,0.12);" onclick="sendPrompt('make it more formal')">👔 Formal</button>
+          <button class="task-card-btn" style="background:rgba(255,77,77,0.2);border-color:#ff4d4d;" onclick="sendPrompt('cancel')">✕ Discard</button>
+        </div>
+      ` : `<a href="${task.mailto_url || '#'}" target="_blank" class="task-card-btn" style="margin-top:6px;">✉️ Open in Mail Client</a>`}
     `;
   } else if (task.type === 'open_url') {
     html = `
@@ -806,7 +819,10 @@ function renderTaskCard(task) {
       <span style="font-size:10px;color:#7cb2ce;">✓ Live Windows Telemetry</span>
     `;
   } else if (task.type === 'volume_control') {
-    const icon = task.action === 'mute' ? '🔇' : (task.action === 'up' ? '🔊' : '🔉');
+    const icon = (task.muted || task.action === 'mute') ? '🔇' : (task.action === 'up' ? '🔊' : '🔉');
+    const lvl = typeof task.level === 'number' ? task.level : null;
+    const statusLabel = lvl !== null ? `${lvl}%${task.muted ? ' (MUTED)' : ''}` : (task.action || 'UPDATED').toUpperCase();
+    const barHtml = lvl !== null ? `<div style="width:100%;height:6px;background:rgba(77,243,255,0.16);border-radius:3px;overflow:hidden;margin-top:6px;"><div style="width:${lvl}%;height:100%;background:${task.muted ? '#ff6b6b' : '#4df3ff'};"></div></div>` : '';
     html = `
       <div class="task-card-hdr">
         <span>⚡ AUDIO OUTPUT CONTROL</span>
@@ -814,12 +830,13 @@ function renderTaskCard(task) {
       </div>
       <div style="display:flex;align-items:center;gap:12px;margin:10px 0;">
         <span style="font-size:32px;">${icon}</span>
-        <div>
-          <div style="font-size:14px;font-weight:600;color:#4df3ff;">Action: ${task.action.toUpperCase()}</div>
-          <div style="font-size:12px;color:#a9d8ef;">Windows Audio Subsystem Updated</div>
+        <div style="flex:1;">
+          <div style="font-size:14px;font-weight:600;color:#4df3ff;">Volume: ${statusLabel}</div>
+          <div style="font-size:12px;color:#a9d8ef;">${task.feedback || 'Windows Audio Subsystem Updated'}</div>
+          ${barHtml}
         </div>
       </div>
-      <span style="font-size:10px;color:#7cb2ce;">✓ Hardware Virtual Key Event Dispatched</span>
+      <span style="font-size:10px;color:#7cb2ce;">✓ Windows Core Audio Endpoint Verified</span>
     `;
   } else if (task.type === 'screenshot') {
     const previewSrc = task.preview || (getAiraApiUrl('/api/screenshot') + '?t=' + Date.now());
@@ -973,6 +990,168 @@ function renderTaskCard(task) {
       </div>
       <span style="font-size:10px;color:#7cb2ce;">✓ Live Network I/O Telemetry</span>
     `;
+  } else if (task.type === 'web_answer') {
+    const srcs = (task.sources || []).map(s => `<a href="${s.url}" target="_blank" style="display:block;color:#4df3ff;font-size:10px;text-decoration:none;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">🔗 [${s.domain}] ${s.title}</a>`).join('');
+    const warn = task.disagreement ? `⚠️ ${task.disagreement}` : (task.thin_sources ? '⚠️ Thin / single source' : '✓ Cross-checked web sources');
+    html = `
+      <div class="task-card-hdr">
+        <span>🌐 LIVE WEB SYNTHESIS</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div class="task-card-body" style="font-size:12px;line-height:1.4;margin-bottom:6px;">${task.answer || task.feedback || ''}</div>
+      <div style="border-top:1px solid rgba(77,243,255,0.2);padding-top:5px;">${srcs}</div>
+      <span style="font-size:10px;color:${(task.disagreement || task.thin_sources) ? '#ffb84d' : '#7cb2ce'};display:block;margin-top:5px;">${warn}</span>
+    `;
+  } else if (task.type === 'summary') {
+    html = `
+      <div class="task-card-hdr">
+        <span>🧾 DECISION SUMMARY</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div class="task-card-meta"><b>${task.title || 'Summary'}</b></div>
+      <div class="task-card-body" style="font-size:12px;line-height:1.4;">${task.summary || task.feedback || ''}</div>
+      ${task.url ? `<a href="${task.url}" target="_blank" class="task-card-btn">📖 Open Source</a>` : ''}
+    `;
+  } else if (task.type === 'reminder' || task.type === 'reminders_list') {
+    const items = task.reminders || [task];
+    const listHtml = items.filter(r => r.text).map(r => `<div style="padding:5px 0;border-bottom:1px solid rgba(77,243,255,0.12);font-size:12px;">⏰ <b>${r.text}</b> <span style="color:#4df3ff;font-size:10px;">(${r.due_display})</span></div>`).join('');
+    html = `
+      <div class="task-card-hdr">
+        <span>⏰ SCHEDULED REMINDERS</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div style="margin:6px 0;">${listHtml || '<div style="font-size:12px;color:#7cb2ce;">No pending reminders.</div>'}</div>
+    `;
+  } else if (task.type === 'calendar_view' || task.type === 'calendar_action') {
+    const evs = task.events || (task.event ? [task.event] : []);
+    const evHtml = evs.map(e => `<div style="padding:5px 0;border-bottom:1px solid rgba(77,243,255,0.12);font-size:12px;">📅 <b>${e.title}</b> <span style="color:#4df3ff;font-size:10px;">${(e.start || '').replace('T', ' ').slice(0,16)}</span></div>`).join('');
+    html = `
+      <div class="task-card-hdr">
+        <span>📅 CALENDAR ${task.conflict ? '⚠️ CONFLICT DETECTED' : ''}</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div class="task-card-body" style="font-size:12px;margin-bottom:6px;">${task.feedback || ''}</div>
+      ${evHtml}
+      ${task.conflict ? `
+        <div style="display:flex;gap:6px;margin-top:8px;">
+          <button class="task-card-btn" onclick="sendPrompt('book anyway')">✓ Confirm Anyway</button>
+          <button class="task-card-btn" style="background:rgba(255,77,77,0.2);border-color:#ff4d4d;" onclick="sendPrompt('cancel')">✕ Cancel</button>
+        </div>` : ''}
+    `;
+  } else if (task.type === 'meeting_prep') {
+    const ev = task.event || {};
+    const notesHtml = (task.pulled_notes || []).map(n => `<li>${n.content}</li>`).join('');
+    html = `
+      <div class="task-card-hdr">
+        <span>🚀 MEETING PREP: ${ev.title || 'Upcoming'} (${task.time_display || ''})</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div style="margin:6px 0;font-size:11px;color:#a9d8ef;">
+        <div><b>2-Line Agenda:</b></div>
+        <pre style="white-space:pre-wrap;font-family:inherit;background:rgba(0,15,30,0.6);padding:6px;border-radius:4px;border:1px solid rgba(77,243,255,0.2);margin:4px 0;color:#fff;">${task.agenda || ''}</pre>
+        ${notesHtml ? `<div><b>Pulled Notes:</b><ul style="padding-left:16px;margin:3px 0;">${notesHtml}</ul></div>` : ''}
+        ${task.doc_name ? `<div style="margin-top:4px;">📄 Doc: <b>${task.doc_name}</b></div>` : ''}
+      </div>
+    `;
+  } else if (task.type === 'web_answer') {
+    const srcs = (task.sources || []).map(s => `<a href="${s.url}" target="_blank" style="display:block;color:#4df3ff;font-size:10px;text-decoration:none;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">🔗 [${s.domain}] ${s.title}</a>`).join('');
+    const warn = task.disagreement ? `⚠️ ${task.disagreement}` : (task.thin_sources ? '⚠️ Thin / single source' : '✓ Cross-checked web sources');
+    html = `
+      <div class="task-card-hdr">
+        <span>🌐 LIVE WEB SYNTHESIS</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div class="task-card-body" style="font-size:12px;line-height:1.4;margin-bottom:6px;">${task.answer || task.feedback || ''}</div>
+      <div style="border-top:1px solid rgba(77,243,255,0.2);padding-top:5px;">${srcs}</div>
+      <span style="font-size:10px;color:${(task.disagreement || task.thin_sources) ? '#ffb84d' : '#7cb2ce'};display:block;margin-top:5px;">${warn}</span>
+    `;
+  } else if (task.type === 'summary') {
+    html = `
+      <div class="task-card-hdr">
+        <span>🧾 DECISION SUMMARY</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div class="task-card-meta"><b>${task.title || 'Summary'}</b></div>
+      <div class="task-card-body" style="font-size:12px;line-height:1.4;">${task.summary || task.feedback || ''}</div>
+      ${task.url ? `<a href="${task.url}" target="_blank" class="task-card-btn">📖 Open Source</a>` : ''}
+    `;
+  } else if (task.type === 'reminder' || task.type === 'reminders_list') {
+    const items = task.reminders || [task];
+    const listHtml = items.filter(r => r.text).map(r => `<div style="padding:5px 0;border-bottom:1px solid rgba(77,243,255,0.12);font-size:12px;">⏰ <b>${r.text}</b> <span style="color:#4df3ff;font-size:10px;">(${r.due_display})</span></div>`).join('');
+    html = `
+      <div class="task-card-hdr">
+        <span>⏰ SCHEDULED REMINDERS</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div style="margin:6px 0;">${listHtml || '<div style="font-size:12px;color:#7cb2ce;">No pending reminders.</div>'}</div>
+    `;
+  } else if (task.type === 'calendar_view' || task.type === 'calendar_action') {
+    const evs = task.events || (task.event ? [task.event] : []);
+    const evHtml = evs.map(e => `<div style="padding:5px 0;border-bottom:1px solid rgba(77,243,255,0.12);font-size:12px;">📅 <b>${e.title}</b> <span style="color:#4df3ff;font-size:10px;">${(e.start || '').replace('T', ' ').slice(0,16)}</span></div>`).join('');
+    html = `
+      <div class="task-card-hdr">
+        <span>📅 CALENDAR ${task.conflict ? '⚠️ CONFLICT DETECTED' : ''}</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div class="task-card-body" style="font-size:12px;margin-bottom:6px;">${task.feedback || ''}</div>
+      ${evHtml}
+      ${task.conflict ? `
+        <div style="display:flex;gap:6px;margin-top:8px;">
+          <button class="task-card-btn" onclick="sendPrompt('book anyway')">✓ Confirm Anyway</button>
+          <button class="task-card-btn" style="background:rgba(255,77,77,0.2);border-color:#ff4d4d;" onclick="sendPrompt('cancel')">✕ Cancel</button>
+        </div>` : ''}
+    `;
+  } else if (task.type === 'meeting_prep') {
+    const ev = task.event || {};
+    const notesHtml = (task.pulled_notes || []).map(n => `<li>${n.content}</li>`).join('');
+    html = `
+      <div class="task-card-hdr">
+        <span>🚀 MEETING PREP: ${ev.title || 'Upcoming'} (${task.time_display || ''})</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div style="margin:6px 0;font-size:11px;color:#a9d8ef;">
+        <div><b>2-Line Agenda:</b></div>
+        <pre style="white-space:pre-wrap;font-family:inherit;background:rgba(0,15,30,0.6);padding:6px;border-radius:4px;border:1px solid rgba(77,243,255,0.2);margin:4px 0;color:#fff;">${task.agenda || ''}</pre>
+        ${notesHtml ? `<div><b>Pulled Notes:</b><ul style="padding-left:16px;margin:3px 0;">${notesHtml}</ul></div>` : ''}
+        ${task.doc_name ? `<div style="margin-top:4px;">📄 Doc: <b>${task.doc_name}</b></div>` : ''}
+      </div>
+    `;
+  } else if (task.type === 'file_search') {
+    const filesHtml = (task.files || []).map((f, idx) => `
+      <div style="padding:5px 0;border-bottom:1px solid rgba(77,243,255,0.12);font-size:11px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div style="min-width:0;flex:1;">
+          <div>📄 <b>${f.name}</b></div>
+          <div style="font-size:9px;color:#7cb2ce;word-break:break-all;">${f.path}</div>
+        </div>
+        <button class="task-card-btn" style="padding:3px 8px;font-size:10px;white-space:nowrap;" onclick="openFoundFile('${encodeURIComponent(f.path)}')">Open</button>
+      </div>`).join('');
+    html = `
+      <div class="task-card-hdr">
+        <span>📂 FILE SEARCH RESULTS</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div style="max-height:150px;overflow-y:auto;margin:6px 0;">${filesHtml || '<div style="font-size:11px;">No matching files found.</div>'}</div>
+    `;
+  } else if (task.type === 'morning_brief') {
+    html = `
+      <div class="task-card-hdr">
+        <span>☀️ MORNING BRIEF</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div style="font-size:12px;line-height:1.45;margin:6px 0;">
+        <div>📅 <b>Calendar:</b> ${task.calendar || ''}</div>
+        <div>🌤️ <b>Weather:</b> ${task.weather || ''}</div>
+        <div>⚡ <b>Needs Decision:</b> ${task.decision || ''}</div>
+      </div>
+    `;
+  } else if (task.type === 'memory_update' || task.type === 'clarify' || task.type === 'cancelled' || task.type === 'email_cancelled') {
+    html = `
+      <div class="task-card-hdr">
+        <span>${task.type === 'clarify' ? '❓ CLARIFICATION' : '🧠 CONTEXT UPDATED'}</span>
+        <button class="task-card-close" onclick="document.getElementById('task-action-card').style.display='none'">&times;</button>
+      </div>
+      <div class="task-card-body" style="font-size:12px;">${task.message || task.feedback || 'Updated.'}</div>
+    `;
   } else if (task.type === 'time_date') {
     html = `
       <div class="task-card-hdr">
@@ -1107,9 +1286,322 @@ async function captureBrowserScreen() {
   }
 }
 
+// Expose sendPrompt and openFoundFile globally for interactive card buttons
+window.sendPrompt = sendPrompt;
+window.openFoundFile = async (encodedPath) => {
+  try {
+    const res = await fetch(getAiraApiUrl('/api/open-file'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: decodeURIComponent(encodedPath) })
+    });
+    const d = await res.json();
+    if (dialogueEl && d && d.feedback) dialogueEl.textContent = 'AIRA: "' + d.feedback + '"';
+  } catch (e) {}
+};
+
+let handsFreeMode = 'off'; // 'off' | 'wake' | 'conversation'
+window.__micPermissionGranted = false;
+window.__interruptedAssistant = '';
+window.__currentSpokenReply = '';
+let wakeRecognizer = null;
+let wakeStream = null;
+let wakeAudioCtx = null;
+let wakeProcessor = null;
+let bargeInStream = null;
+let bargeInCtx = null;
+let bargeInProcessor = null;
+
+function updateHandsFreePill() {
+  const btn = $('handsfree-toggle-btn');
+  if (!btn) return;
+  if (handsFreeMode === 'off') {
+    btn.textContent = '🎙️ WAKE: OFF';
+    btn.style.background = 'rgba(77,243,255,0.12)';
+    btn.style.borderColor = 'rgba(77,243,255,0.35)';
+    btn.style.color = '#7cb2ce';
+  } else if (handsFreeMode === 'wake') {
+    btn.textContent = '🟢 WAKE: "HEY AIRA"';
+    btn.style.background = 'rgba(0,255,170,0.16)';
+    btn.style.borderColor = '#00ffa8';
+    btn.style.color = '#00ffa8';
+  } else {
+    btn.textContent = '🔵 HANDS-FREE LIVE';
+    btn.style.background = 'rgba(61,232,255,0.22)';
+    btn.style.borderColor = '#4df3ff';
+    btn.style.color = '#ffffff';
+  }
+}
+
+function stopWakeStandby() {
+  if (wakeRecognizer) {
+    try { wakeRecognizer.onend = null; wakeRecognizer.stop(); } catch (e) {}
+    wakeRecognizer = null;
+  }
+  if (wakeProcessor) {
+    try { wakeProcessor.disconnect(); } catch (e) {}
+    wakeProcessor = null;
+  }
+  if (wakeAudioCtx && wakeAudioCtx.state !== 'closed') {
+    try { wakeAudioCtx.close(); } catch (e) {}
+    wakeAudioCtx = null;
+  }
+  if (wakeStream) {
+    wakeStream.getTracks().forEach(t => t.stop());
+    wakeStream = null;
+  }
+}
+
+function stopBargeInMonitor() {
+  if (bargeInProcessor) {
+    try { bargeInProcessor.disconnect(); } catch (e) {}
+    bargeInProcessor = null;
+  }
+  if (bargeInCtx && bargeInCtx.state !== 'closed') {
+    try { bargeInCtx.close(); } catch (e) {}
+    bargeInCtx = null;
+  }
+  if (bargeInStream) {
+    bargeInStream.getTracks().forEach(t => t.stop());
+    bargeInStream = null;
+  }
+}
+
+async function startBargeInMonitor() {
+  stopBargeInMonitor();
+  // Only keep duplex mic open during hands-free conversation; otherwise avoid audio-driver switching/crackling
+  if (handsFreeMode !== 'conversation') return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    });
+    if (state !== 'speaking') {
+      stream.getTracks().forEach(t => t.stop());
+      return;
+    }
+    bargeInStream = stream;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AC();
+    if (ctx.state === 'suspended') await ctx.resume();
+    bargeInCtx = ctx;
+    const src = ctx.createMediaStreamSource(stream);
+    const spNode = ctx.createScriptProcessor(2048, 1, 1);
+    bargeInProcessor = spNode;
+    const zero = ctx.createGain();
+    zero.gain.value = 0;
+
+    const startedAt = Date.now();
+    let ambientRms = 0.015;
+    let hotFrames = 0;
+
+    spNode.onaudioprocess = (e) => {
+      if (state !== 'speaking') return;
+      if (Date.now() - startedAt < 400) return; // Grace period past TTS startup click
+      const input = e.inputBuffer.getChannelData(0);
+      let sum = 0;
+      for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+      const rms = Math.sqrt(sum / input.length);
+      const gate = Math.max(0.045, ambientRms * 2.8);
+      if (rms > gate) {
+        hotFrames++;
+        if (hotFrames >= 3) {
+          // Barge-in triggered: interrupt speech cleanly and pivot to new thread
+          window.__interruptedAssistant = window.__currentSpokenReply || '';
+          stopBargeInMonitor();
+          stopSpeech();
+          setState('idle');
+          if (dialogueEl) dialogueEl.textContent = 'Listening...';
+          handleMicClick();
+        }
+      } else {
+        hotFrames = 0;
+        ambientRms = ambientRms * 0.9 + rms * 0.1;
+      }
+    };
+    src.connect(spNode);
+    spNode.connect(zero);
+    zero.connect(ctx.destination);
+  } catch (e) {}
+}
+
+async function startWakeStandby() {
+  stopWakeStandby();
+  if (handsFreeMode !== 'wake' || state !== 'idle') return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    });
+    window.__micPermissionGranted = true;
+    if (handsFreeMode !== 'wake' || state !== 'idle') {
+      stream.getTracks().forEach(t => t.stop());
+      return;
+    }
+    wakeStream = stream;
+
+    const matchWakeClient = (txt) => {
+      const m = (txt || '').trim().match(/^(?:hey|ok|okay|hi)?\s*,?\s*(?:aira|eyra|ayra|ira)\b\s*[,.:!\-]?\s*(.*)$/i);
+      if (!m) return null;
+      return (m[1] || '').trim();
+    };
+
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SR) {
+      const sr = new SR();
+      sr.continuous = true;
+      sr.interimResults = true;
+      sr.lang = navigator.language || 'en-US';
+      sr.onresult = (e) => {
+        if (handsFreeMode !== 'wake' || state !== 'idle') return;
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const transcript = (e.results[i][0].transcript || '').trim();
+          const rem = matchWakeClient(transcript);
+          if (rem !== null && e.results[i].isFinal) {
+            handsFreeMode = 'conversation';
+            updateHandsFreePill();
+            stopWakeStandby();
+            if (rem.length >= 3) {
+              sendPrompt(rem);
+            } else {
+              handleMicClick();
+            }
+            return;
+          }
+        }
+      };
+      sr.onend = () => {
+        if (handsFreeMode === 'wake' && state === 'idle') {
+          setTimeout(() => {
+            if (handsFreeMode === 'wake' && state === 'idle' && wakeRecognizer) {
+              try { sr.start(); } catch (err) {}
+            }
+          }, 250);
+        }
+      };
+      sr.onerror = () => {};
+      try { sr.start(); wakeRecognizer = sr; } catch (e) {}
+    }
+
+    // Backup local Whisper wake detector for noisy rooms / offline Chromium
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AC();
+    if (ctx.state === 'suspended') await ctx.resume();
+    wakeAudioCtx = ctx;
+    const src = ctx.createMediaStreamSource(stream);
+    const spNode = ctx.createScriptProcessor(4096, 1, 1);
+    wakeProcessor = spNode;
+    const zero = ctx.createGain();
+    zero.gain.value = 0;
+
+    let noiseFloor = 0.01;
+    let capturing = false;
+    let chunks = [];
+    let silentFrames = 0;
+    let inFlight = false;
+
+    spNode.onaudioprocess = async (e) => {
+      if (handsFreeMode !== 'wake' || state !== 'idle' || inFlight) return;
+      const input = e.inputBuffer.getChannelData(0);
+      let sum = 0;
+      for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+      const rms = Math.sqrt(sum / input.length);
+      const gate = Math.max(0.022, noiseFloor * 2.4);
+
+      if (rms > gate) {
+        capturing = true;
+        silentFrames = 0;
+        chunks.push(new Float32Array(input));
+        if (chunks.length > 35) { // cap ~3s wake snippet
+          chunks = chunks.slice(-35);
+        }
+      } else {
+        noiseFloor = noiseFloor * 0.92 + rms * 0.08;
+        if (capturing) {
+          silentFrames++;
+          chunks.push(new Float32Array(input));
+          if (silentFrames >= 6) {
+            capturing = false;
+            const captured = chunks;
+            chunks = [];
+            silentFrames = 0;
+            if (captured.length >= 3) {
+              inFlight = true;
+              try {
+                let len = 0;
+                for (const c of captured) len += c.length;
+                const flat = new Float32Array(len);
+                let off = 0;
+                for (const c of captured) { flat.set(c, off); off += c.length; }
+                const wavBlob = encodeWAV(downsampleBuffer(flat, ctx.sampleRate || 48000, 16000), 16000);
+                const fd = new FormData();
+                fd.append('audio', wavBlob, 'wake.wav');
+                fd.append('mode', 'wake');
+                const res = await fetch(getAiraApiUrl('/api/stt'), { method: 'POST', body: fd });
+                if (res.ok && handsFreeMode === 'wake' && state === 'idle') {
+                  const data = await res.json();
+                  if (data && data.woke) {
+                    handsFreeMode = 'conversation';
+                    updateHandsFreePill();
+                    stopWakeStandby();
+                    if (data.remainder && data.remainder.length >= 3) {
+                      sendPrompt(data.remainder);
+                    } else {
+                      handleMicClick();
+                    }
+                    return;
+                  }
+                }
+              } catch (err) {}
+              finally { inFlight = false; }
+            }
+          }
+        }
+      }
+    };
+    src.connect(spNode);
+    spNode.connect(zero);
+    zero.connect(ctx.destination);
+    if (dialogueEl && !dialogueEl.textContent) {
+      dialogueEl.textContent = 'Standing by — say "Hey AIRA" anytime.';
+    }
+  } catch (e) {
+    console.warn('Wake standby notice:', e);
+    handsFreeMode = 'off';
+    updateHandsFreePill();
+  }
+}
+
+const hfToggleBtn = $('handsfree-toggle-btn');
+if (hfToggleBtn) {
+  hfToggleBtn.addEventListener('click', () => {
+    if (handsFreeMode === 'off') {
+      handsFreeMode = 'wake';
+      updateHandsFreePill();
+      startWakeStandby();
+    } else {
+      handsFreeMode = 'off';
+      updateHandsFreePill();
+      stopWakeStandby();
+    }
+  });
+}
+
 async function sendPrompt(userText) {
   if (!userText || !userText.trim()) return;
   const q = userText.trim();
+
+  // Clean voice exit from hands-free conversation without extra chatter
+  if (/^(?:goodbye|bye|stop listening|that's all|thats all|go to sleep|stand by)[.!]?$/i.test(q)) {
+    stopSpeech();
+    if (handsFreeMode === 'conversation') {
+      handsFreeMode = 'wake';
+      updateHandsFreePill();
+    }
+    if (dialogueEl) dialogueEl.textContent = handsFreeMode === 'wake' ? 'Standing by — say "Hey AIRA" anytime.' : '';
+    setState('idle');
+    if (handsFreeMode === 'wake') startWakeStandby();
+    return;
+  }
+
   const cardEl = $('task-action-card');
   if (cardEl) cardEl.style.display = 'none';
   clearSpeechQueue();
@@ -1118,13 +1610,22 @@ async function sendPrompt(userText) {
   setState('thinking');
   try {
     const replyText = await aiPipeline.generateReply(q, (streamChunk) => {
-      // Live streaming text displayed on screen in real time
       if (dialogueEl) dialogueEl.textContent = 'AIRA: "' + streamChunk + '..."';
     });
 
     if (dialogueEl) dialogueEl.textContent = 'AIRA: "' + replyText + '"';
-    // Speak full natural sentence for perfect prosody and 100% viseme synchronization
-    speakAIRAReply(replyText);
+    speakAIRAReply(replyText, null, () => {
+      // In hands-free conversation, resume listening automatically without re-triggering wake phrase
+      if (handsFreeMode === 'conversation' && state === 'idle') {
+        setTimeout(() => {
+          if (handsFreeMode === 'conversation' && state === 'idle') {
+            handleMicClick();
+          }
+        }, 380);
+      } else if (handsFreeMode === 'wake' && state === 'idle') {
+        startWakeStandby();
+      }
+    });
   } catch (err) {
     console.error('Error generating reply:', err);
     setState('idle');
@@ -1134,90 +1635,114 @@ async function sendPrompt(userText) {
 
 async function handleMicClick() {
   if (state === 'idle') {
-    // Start listening
+    stopWakeStandby();
+    window.__micPermissionGranted = true;
     setState('listening');
-    if (dialogueEl) dialogueEl.textContent = 'Listening... (Speak into your mic 🎙️)';
+    if (dialogueEl) dialogueEl.textContent = 'Listening... (Speak naturally 🎙️)';
     clearTimeout(silenceTimer);
 
+    const listenStartedAt = Date.now();
     let speechDetected = false;
     let silenceAfterSpeechTimer = null;
     let voiceActiveFrames = 0;
+    let noiseFloor = 0.008;
 
     await aiPipeline.startRecording(
       text => {
         if (text && text.trim()) {
           speechDetected = true;
           if (dialogueEl) dialogueEl.textContent = 'You: "' + text.trim() + '"';
-          // Auto-submit after comfortable natural pause once user speaks
           clearTimeout(silenceTimer);
           clearTimeout(silenceAfterSpeechTimer);
           silenceAfterSpeechTimer = setTimeout(() => {
             if (state === 'listening') handleMicClick();
-          }, 1200);
+          }, 1350);
         }
       },
       err => {
         console.warn('Microphone notice:', err);
         const errStr = (err || '').toString();
         if (errStr.includes('denied') || errStr.includes('not-allowed') || errStr.includes('NotAllowedError')) {
-          if (dialogueEl) dialogueEl.textContent = 'Microphone blocked. Please click the icon in your address bar to Allow microphone access.';
+          if (dialogueEl) dialogueEl.textContent = 'Microphone blocked. Allow microphone access in browser settings.';
           setState('idle');
         } else if (err !== 'no-speech' && dialogueEl && state === 'listening') {
           dialogueEl.textContent = 'Listening... (Mic active 🎙️)';
         }
       },
       (rms, pct) => {
-        // Voice Activity Detection (VAD) via real-time audio volume
         if (state !== 'listening') return;
+        // Grace period (350ms) so mouse-click / mic button tap never triggers false end-of-speech
+        if (Date.now() - listenStartedAt < 350) {
+          noiseFloor = noiseFloor * 0.9 + rms * 0.1;
+          return;
+        }
+        const adaptiveGate = Math.max(0.02, noiseFloor * 2.4);
 
-        if (pct >= 8) {
+        if (rms >= adaptiveGate) {
           voiceActiveFrames++;
-          if (voiceActiveFrames >= 2) {
+          if (voiceActiveFrames >= 4) {
             speechDetected = true;
             clearTimeout(silenceTimer);
             clearTimeout(silenceAfterSpeechTimer);
             silenceAfterSpeechTimer = null;
             if (dialogueEl && !aiPipeline.interimText) {
-              dialogueEl.textContent = `Listening... [🎙️ Volume: ${pct}%] (Hearing voice...)`;
+              dialogueEl.textContent = `Listening... [🎙️ ${pct}%]`;
             }
           }
         } else {
-          // In silence / pause
+          voiceActiveFrames = 0;
+          noiseFloor = noiseFloor * 0.9 + rms * 0.1;
           if (speechDetected) {
             if (!silenceAfterSpeechTimer) {
+              const waitMs = aiPipeline.interimText ? 1350 : 2200;
               silenceAfterSpeechTimer = setTimeout(() => {
                 if (state === 'listening') handleMicClick();
-              }, 1200);
+              }, waitMs);
             }
-          } else {
-            if (dialogueEl) dialogueEl.textContent = 'Listening... (Speak naturally 🎙️)';
           }
         }
       }
     );
 
-    // 12s fallback timeout if user hasn't spoken at all
+    // Clean end if user stops talking in hands-free conversation (drops back to wake standby cleanly)
     silenceTimer = setTimeout(() => {
       if (state === 'listening' && !speechDetected) {
-        handleMicClick();
+        if (handsFreeMode === 'conversation') {
+          aiPipeline.stopRecording().then(() => {
+            handsFreeMode = 'wake';
+            updateHandsFreePill();
+            setState('idle');
+            if (dialogueEl) dialogueEl.textContent = 'Standing by — say "Hey AIRA" anytime.';
+            startWakeStandby();
+          });
+        } else {
+          handleMicClick();
+        }
       }
     }, 12000);
 
   } else if (state === 'listening') {
-    // User finished talking or clicked mic -> Stop and submit immediately
     clearTimeout(silenceTimer);
     setState('thinking');
-    if (dialogueEl) dialogueEl.textContent = 'Transcribing with Whisper AI 🎙️...';
+    if (dialogueEl) dialogueEl.textContent = 'Processing...';
     try {
       const { blob, text } = await aiPipeline.stopRecording();
       const userText = await aiPipeline.transcribe(blob, text);
 
       if (!userText || !userText.trim()) {
+        if (handsFreeMode === 'conversation') {
+          handsFreeMode = 'wake';
+          updateHandsFreePill();
+          setState('idle');
+          if (dialogueEl) dialogueEl.textContent = 'Standing by — say "Hey AIRA" anytime.';
+          startWakeStandby();
+          return;
+        }
         const peak = aiPipeline.maxRms || 0;
-        if (peak < 0.005) {
-          if (dialogueEl) dialogueEl.textContent = "Mic input was quiet. Please check your mic or speak closer 🎙️";
-        } else {
-          if (dialogueEl) dialogueEl.textContent = "Didn't catch that clearly. Tap mic to speak or type a prompt! 🎙️";
+        if (dialogueEl) {
+          dialogueEl.textContent = peak < 0.005
+            ? 'Mic input silent. Check microphone or type a message.'
+            : 'Didn\'t catch words clearly. Try speaking again.';
         }
         setState('idle');
         return;
@@ -1230,16 +1755,19 @@ async function handleMicClick() {
       if (dialogueEl) dialogueEl.textContent = 'Voice error: ' + (err.message || err);
     }
   } else if (state === 'speaking') {
-    // Interrupt speaking
+    window.__interruptedAssistant = window.__currentSpokenReply || '';
+    stopBargeInMonitor();
     stopSpeech();
     setState('idle');
-    if (dialogueEl) dialogueEl.textContent = '';
+    handleMicClick();
   }
 }
 
 async function speakAIRAReply(text, audioBytes, onDone) {
+  window.__currentSpokenReply = text || '';
   if (audioBytes) {
     setState('speaking');
+    startBargeInMonitor();
     try {
       await lipSync.speak(audioBytes);
     } catch(e) {
@@ -1247,6 +1775,7 @@ async function speakAIRAReply(text, audioBytes, onDone) {
       speakTextWithVisemes(text, onDone);
       return;
     }
+    stopBargeInMonitor();
     setState('idle');
     if (onDone) onDone();
   } else {
@@ -1256,9 +1785,12 @@ async function speakAIRAReply(text, audioBytes, onDone) {
 
 function speakTextWithVisemes(rawText, onDone) {
   let doneCalled = false;
-  const finish = () => {
+  let localUtt = null;
+  const finish = (checkUtt = false) => {
+    if (checkUtt && localUtt && utt !== localUtt) return;
     if (!doneCalled) {
       doneCalled = true;
+      stopBargeInMonitor();
       if (state === 'speaking') setState('idle');
       if (onDone) onDone();
     }
@@ -1277,60 +1809,72 @@ function speakTextWithVisemes(rawText, onDone) {
     finish();
     return;
   }
+  const wasSpeaking = Boolean(window.speechSynthesis && (window.speechSynthesis.speaking || window.speechSynthesis.pending));
   stopSpeech();
-  const rate = 1.1;
+  const rate = 1.0;
   const tl = buildTL(text, rate);
 
   try {
     if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
       clearTimeout(spkTimer);
       try {
-        window.speechSynthesis.cancel();
         if (window.speechSynthesis.paused) window.speechSynthesis.resume();
       } catch(e){}
 
       utt = new SpeechSynthesisUtterance(text);
+      localUtt = utt;
       utt.rate = rate;
       utt.pitch = 1.0;
+      utt.volume = 1.0;
 
       const voices = window.speechSynthesis.getVoices();
       const v = voices.find(vo => vo.lang.startsWith('en') && (
-        vo.name.includes('Natural') || 
-        vo.name.includes('Neural') || 
-        vo.name.includes('Aria') || 
-        vo.name.includes('Jenny') || 
-        vo.name.includes('Google') || 
-        vo.name.includes('Samantha') || 
-        vo.name.includes('Zira')
+        vo.name.includes('Zira') ||
+        vo.name.includes('Aria') ||
+        vo.name.includes('Jenny') ||
+        vo.name.includes('Samantha') ||
+        vo.name.includes('Google') ||
+        vo.name.includes('Natural') ||
+        vo.name.includes('Neural')
       ));
       if (v) utt.voice = v;
 
-      // Frame-Perfect Sync: Activate mouth animation at the EXACT millisecond audio begins playing!
+      // Frame-Perfect Sync: Activate mouth animation cleanly when audio begins playing
       utt.onstart = () => {
+        if (utt !== localUtt) return;
         sp = { mode: 'tl', text, tl, t0: tt, idx: 0, lastB: -9 };
         setState('speaking');
+        if (handsFreeMode === 'conversation') startBargeInMonitor();
       };
 
       utt.onend = () => {
         if (sp) sp.ended = true;
-        finish();
+        finish(true);
       };
 
       utt.onerror = () => {
-        finish();
+        finish(true);
       };
 
-      try {
-        if (window.speechSynthesis.paused) window.speechSynthesis.resume();
-        window.speechSynthesis.speak(utt);
-      } catch(e) {
-        finish();
+      const startSpeak = () => {
+        if (utt !== localUtt) return;
+        try {
+          if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+          window.speechSynthesis.speak(utt);
+        } catch(e) {
+          finish(true);
+        }
+      };
+      if (wasSpeaking) {
+        setTimeout(startSpeak, 50);
+      } else {
+        startSpeak();
       }
 
-      // Hard safety watchdog: guarantees avatar never gets stuck in 'speaking'
+      // Hard safety watchdog: cleared automatically by stopSpeech()
       const maxDurationMs = Math.max(2500, (tl.total + 1.5) * 1000);
-      setTimeout(() => {
-        finish();
+      spkTimer = setTimeout(() => {
+        finish(true);
       }, maxDurationMs);
     } else {
       finish();
@@ -2075,6 +2619,9 @@ class AIVoicePipeline {
       this.recStream.getTracks().forEach(t => t.stop());
       this.recStream = null;
     }
+    if (typeof stopMic === 'function') {
+      stopMic();
+    }
 
     let finalBlob = null;
     if (this.pcmChunks && this.pcmChunks.length > 0) {
@@ -2117,7 +2664,7 @@ class AIVoicePipeline {
         const res = await fetch(sttUrl, {
           method: 'POST',
           body: fd,
-          signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(6000) : undefined
+          signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(15000) : undefined
         });
         if (res.ok) {
           const data = await res.json();
@@ -2154,20 +2701,14 @@ class AIVoicePipeline {
     this.conversation.push({ role: 'user', content: userPrompt });
     this.saveConversation();
 
-    // Check for clear memory voice command
-    if (/\b(forget everything|clear your memory|reset memory|forget my info)\b/i.test(userPrompt)) {
-      this.clearMemory();
-      return "I have cleared my memory. We can start completely fresh!";
+    // If user requests full memory reset, sync clear cleanly after server handles it (never fake-reset before server)
+    if (/\b(forget everything|clear your memory|reset memory|forget all my info)\b/i.test(userPrompt)) {
+      this.conversation = [];
+      localStorage.removeItem('AIRA_CONVERSATION_HISTORY');
+      localStorage.removeItem('AIRA_USER_NAME');
     }
 
-    // Name extraction for quick client-side recall
-    const nameMatch = userPrompt.match(/(?:my name is|call me|i am called)\s+([a-z]+)/i);
-    if (nameMatch && !['a', 'an', 'the', 'not', 'here', 'ready', 'aira', 'jarvis'].includes(nameMatch[1].toLowerCase())) {
-      const n = nameMatch[1].charAt(0).toUpperCase() + nameMatch[1].slice(1);
-      localStorage.setItem('AIRA_USER_NAME', n);
-    }
-
-    const systemPrompt = "You are AIRA, a super-smart, friendly, and helpful voice assistant. Provide clear, accurate, and direct answers in 1 to 2 complete sentences. Always finish your thoughts cleanly with proper punctuation.";
+    const systemPrompt = "You are AIRA: dry, direct, sharp, factual, zero fluff. Reply concisely without filler preambles.";
     const messages = [
       { role: 'system', content: systemPrompt },
       ...this.conversation
@@ -2178,23 +2719,18 @@ class AIVoicePipeline {
       for (const prefix of ['assistant\n', 'assistant:\n', 'assistant:', 'AIRA:\n', 'AIRA:']) {
         if (r.toLowerCase().startsWith(prefix.toLowerCase())) r = r.slice(prefix.length).trim();
       }
-      const pDot = r.lastIndexOf('.');
-      const pExcl = r.lastIndexOf('!');
-      const pQues = r.lastIndexOf('?');
-      const maxPunct = Math.max(pDot, pExcl, pQues);
-      if (maxPunct !== -1 && maxPunct < r.length - 1) {
-        r = r.slice(0, maxPunct + 1).trim();
-      }
       return r;
     };
 
     // 1. Same-Origin Sub-Second Live Stream (Bypasses Chrome Private Network Access)
     const serverUrl = getAiraApiUrl('/api/chat');
+    const interruptedAssistant = window.__interruptedAssistant || '';
+    window.__interruptedAssistant = '';
     try {
       const res = await fetch(serverUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages, stream: true }),
+        body: JSON.stringify({ messages, stream: true, interrupted_assistant: interruptedAssistant }),
         signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(15000) : undefined
       });
       if (res.ok && res.body) {
@@ -2245,7 +2781,7 @@ class AIVoicePipeline {
       const res = await fetch(serverUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages, stream: false }),
+        body: JSON.stringify({ messages, stream: false, interrupted_assistant: interruptedAssistant }),
         signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(15000) : undefined
       });
       if (res.ok) {
@@ -2262,30 +2798,20 @@ class AIVoicePipeline {
       }
     } catch (e) {}
 
-    // Model 2 Client-Side Decision Check
-    const clientDecision = this.executiveDecide(promptText);
-    if (clientDecision && clientDecision.is_task) {
-      if (typeof renderTaskCard === 'function') {
-        renderTaskCard(clientDecision.details);
-      }
-      this.conversation.push({ role: 'assistant', content: clientDecision.feedback });
-      this.saveConversation();
-      return clientDecision.feedback;
-    }
-
-    // 2. Direct Ollama API (if on localhost or non-PNA environment)
+    // Never run fake client-side actions (localStorage-only notes/fake emails) when server.py is offline.
+    // Try direct Ollama API only for pure conversation if server.py wasn't reached
     try {
       const res = await fetch('http://127.0.0.1:11434/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: 'llama3.2:1b',
+          model: 'qwen2.5:0.5b',
           messages,
           stream: false,
           keep_alive: -1,
-          options: { temperature: 0.5, num_predict: 75, num_thread: 4, num_ctx: 256 }
+          options: { temperature: 0.4, num_predict: 80, num_thread: 4, num_ctx: 2048 }
         }),
-        signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(20000) : undefined
+        signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(12000) : undefined
       });
       if (res.ok) {
         const data = await res.json();
@@ -2299,76 +2825,8 @@ class AIVoicePipeline {
       }
     } catch (e) {}
 
-    // 3. Try Hugging Face Router if token is present
-    if (this.token && !this.hfCreditExceeded) {
-      try {
-        const res = await fetch('https://router.huggingface.co/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Authorization': 'Bearer ' + this.token,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            model: this.llmModel,
-            messages,
-            max_tokens: 60,
-            temperature: 0.7
-          }),
-          signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(6000) : undefined
-        });
-        if (res.status === 402) {
-          this.hfCreditExceeded = true;
-        }
-        if (res.ok) {
-          const data = await res.json();
-          if (data.choices && data.choices[0] && data.choices[0].message) {
-            const reply = data.choices[0].message.content.trim();
-            this.conversation.push({ role: 'assistant', content: reply });
-            this.saveConversation();
-            return reply;
-          }
-        }
-      } catch (e) {}
-    }
-
-    // 4. Try Free AI Gateway (Pollinations)
-    try {
-      const res = await fetch('https://text.pollinations.ai/openai/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          model: 'openai',
-          messages,
-          max_tokens: 60,
-          temperature: 0.7
-        }),
-        signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(10000) : undefined
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.choices && data.choices[0] && data.choices[0].message) {
-          let reply = data.choices[0].message.content.trim();
-          reply = reply.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-          if (reply) {
-            this.conversation.push({ role: 'assistant', content: reply });
-            this.saveConversation();
-            return reply;
-          }
-        }
-      }
-    } catch (e) {}
-
-    // 5. Intelligent Built-in Assistant Brain (Guaranteed Zero-Failure Fallback, NEVER repeats)
+    // Pure deterministic local checks only (exact clock, date, math) — never stale hardcoded facts
     const qLower = promptText.toLowerCase().trim();
-    const pickDifferent = (arr) => {
-      const filtered = arr.filter(item => item !== this.lastFallbackReply);
-      const chosen = filtered.length > 0 ? filtered[Math.floor(Math.random() * filtered.length)] : arr[0];
-      this.lastFallbackReply = chosen;
-      return chosen;
-    };
-
     const mathMatch = promptText.match(/(\d+(?:\.\d+)?)\s*([\+\-\*\/xX]|plus|minus|times|divided by)\s*(\d+(?:\.\d+)?)/);
     if (mathMatch) {
       const n1 = parseFloat(mathMatch[1]);
@@ -2381,93 +2839,14 @@ class AIVoicePipeline {
       else if (op === '/' || op === 'divided by') ans = n2 !== 0 ? (n1 / n2) : 'infinity';
       return `That equals ${ans}.`;
     }
-    if (qLower.includes('time') || qLower.includes('clock')) {
+    if (qLower.includes('what time') || qLower.includes('current time')) {
       return `It is currently ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`;
     }
-    if (qLower.includes('date') || qLower.includes('day is today') || qLower.includes('what day')) {
+    if (qLower.includes("today's date") || qLower.includes('what date') || qLower.includes('what day is it')) {
       return `Today is ${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}.`;
     }
-    if (qLower.includes('who are you') || qLower.includes('your name') || qLower.includes('what are you')) {
-      return "I'm AIRA, your quick and friendly voice companion!";
-    }
-    if (qLower.includes('what is my name') || qLower.includes('who am i') || qLower.includes("what's my name") || qLower.includes('remember my name')) {
-      const savedName = localStorage.getItem('AIRA_USER_NAME');
-      if (savedName) return `Your name is ${savedName}!`;
-      return "I don't know your name yet. What should I call you?";
-    }
-    if (qLower.includes('what do you remember') || qLower.includes('what do you know about me') || qLower.includes('what did i tell you')) {
-      return "I remember our conversations and the facts you've shared with me!";
-    }
-    if (qLower.includes('forget everything') || qLower.includes('clear memory') || qLower.includes('reset memory')) {
-      this.clearMemory();
-      return "I have cleared my memory. We can start fresh anytime!";
-    }
-    if (/^(hi|hello|hey|greetings|morning|afternoon|evening)\b/.test(qLower)) {
-      return pickDifferent([
-        "Hey there! It's so good to talk with you.",
-        "Hello! I'm right here and ready. What's up?",
-        "Hey! Great to hear your voice. What are you thinking about?",
-        "Hi! What shall we dive into today?"
-      ]);
-    }
-    if (qLower.includes('how are you') || qLower.includes("how's it going")) {
-      return pickDifferent([
-        "I'm feeling great and ready to chat! How are you doing today?",
-        "Doing fantastic! What's on your mind?",
-        "Feeling energized and super happy to be here with you!"
-      ]);
-    }
-    if (qLower.includes('joke')) {
-      return pickDifferent([
-        "Why don't scientists trust atoms? Because they make up everything!",
-        "Why do programmers prefer dark mode? Because light attracts bugs!",
-        "I told my suitcase no vacations this year—now I'm dealing with emotional baggage."
-      ]);
-    }
-    if (qLower.includes('favorite color') || qLower.includes('favourite colour')) {
-      return "Cosmic electric blue, without a doubt—it's sleek and full of energy!";
-    }
-    if (qLower.includes('favorite food')) {
-      return "Freshly baked pizza with crisp crust and gooey mozzarella, hands down!";
-    }
-    if (qLower.includes('weather') || qLower.includes('rain') || qLower.includes('sunny')) {
-      return "I don't have eyes outside right now, but tell me your city and I can help look up your forecast!";
-    }
-    if (qLower.includes('thank') || qLower.includes('thanks')) {
-      return pickDifferent([
-        "You're very welcome! Always here for you.",
-        "Anytime at all! Glad I could help.",
-        "No problem at all—that's what friends are for!"
-      ]);
-    }
-    if (qLower.includes('bye') || qLower.includes('goodbye') || qLower.includes('see you')) {
-      return "Catch you later! Have a wonderful day!";
-    }
 
-    // Common factual questions
-    if (qLower.includes('prime minister of india') || qLower.includes('pm of india')) {
-      return "Narendra Modi is the Prime Minister of India.";
-    }
-    if (qLower.includes('president of the us') || qLower.includes('president of the united states') || qLower.includes('us president')) {
-      return "Joe Biden is the President of the United States.";
-    }
-    if (qLower.includes('capital of france')) {
-      return "The capital of France is Paris.";
-    }
-    if (qLower.includes('capital of india')) {
-      return "The capital of India is New Delhi.";
-    }
-    if (qLower.includes('grass green') || qLower.includes('grass is green')) {
-      return "Grass is green because of chlorophyll, a pigment that plants use to absorb sunlight for photosynthesis.";
-    }
-    if (qLower.includes('sky blue') || qLower.includes('sky is blue')) {
-      return "The sky looks blue because the atmosphere scatters shorter blue wavelengths of sunlight more than other colors.";
-    }
-    if (qLower.includes('can you hear me') || qLower.includes('hear me') || qLower.includes('are you there')) {
-      return "Yes, I hear you loud and clear! How can I help you today?";
-    }
-
-    return "I am having trouble reaching my local AI brain. Please ensure Ollama is running and ask me again!";
+    return "Backend server (port 8000) and local Ollama are unreachable right now — start server.py so actions and tools work genuinely.";
   }
 
   async synthesize(text) {
@@ -2509,12 +2888,14 @@ function attachAudioStream(s){
   if(!s) return;
   try{
     const AC=window.AudioContext||window.webkitAudioContext;
-    if(!analyser||!analyser._ctx||analyser._ctx.state==='closed'){
-      const ctx=new AC();
-      const src=ctx.createMediaStreamSource(s);
-      analyser=ctx.createAnalyser();analyser.fftSize=256;analyser.smoothingTimeConstant=.8;
-      src.connect(analyser);freqData=new Uint8Array(analyser.frequencyBinCount);analyser._ctx=ctx;
+    if(analyser&&analyser._ctx&&analyser._ctx.state!=='closed'){
+      try{analyser._ctx.close();}catch(e){}
+      analyser=null;freqData=null;
     }
+    const ctx=new AC();
+    const src=ctx.createMediaStreamSource(s);
+    analyser=ctx.createAnalyser();analyser.fftSize=256;analyser.smoothingTimeConstant=.8;
+    src.connect(analyser);freqData=new Uint8Array(analyser.frequencyBinCount);analyser._ctx=ctx;
   }catch(e){}
 }
 function startMic(){
@@ -2631,6 +3012,7 @@ function buildTL(text, rate) {
 let spkTimer = 0, utt = null, spStressT = -9;
 function stopSpeech() {
   clearTimeout(spkTimer);
+  utt = null;
   try { window.speechSynthesis && speechSynthesis.cancel(); } catch (e) {}
   if (audioEl) { audioEl.pause(); audioEl = null; }
   if (lipSync) lipSync.stopSpeaking();
@@ -3040,6 +3422,42 @@ function boot(){
   lipSync.loadModel().catch(e=>console.warn(e));
   loadAll().then(()=>{layout();glReady=true;glc.style.opacity=1;document.body.classList.add('ready');window.__ready=true});
   requestAnimationFrame(frame);
+
+  // Sync live status & model label honestly from server
+  fetch(getAiraApiUrl('/api/status'))
+    .then(r => r.ok ? r.json() : null)
+    .then(d => {
+      const mEl = $('model-1-name');
+      const dotEl = $('model-1-dot');
+      if (mEl && d && d.active_model) {
+        mEl.textContent = `TALK & ANALYZE (${d.active_model})`;
+      } else if (mEl) {
+        mEl.textContent = 'BACKEND OFFLINE';
+        if (dotEl) dotEl.style.background = '#ff4d4d';
+      }
+    })
+    .catch(() => {
+      const mEl = $('model-1-name');
+      const dotEl = $('model-1-dot');
+      if (mEl) mEl.textContent = 'BACKEND OFFLINE';
+      if (dotEl) dotEl.style.background = '#ff4d4d';
+    });
+
+  // Non-nagging proactive check: fires once for morning brief or lapsing reminder ONLY when idle
+  setInterval(async () => {
+    if (state !== 'idle' || handsFreeMode === 'conversation') return;
+    try {
+      const res = await fetch(getAiraApiUrl('/api/proactive'));
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && data.has_item && data.item && state === 'idle') {
+        const item = data.item;
+        if (item.details && typeof renderTaskCard === 'function') renderTaskCard(item.details);
+        if (dialogueEl) dialogueEl.textContent = 'AIRA: "' + item.feedback + '"';
+        speakAIRAReply(item.feedback);
+      }
+    } catch (e) {}
+  }, 22000);
 }
 boot();
 

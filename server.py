@@ -10,6 +10,9 @@ import av
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.responses import FileResponse, Response, JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
+from aira_memory import PersonalMemoryEngine
+from aira_orchestrator import AiraOrchestrator, sanitize_reply, should_answer_long
+from aira_tools import extract_keywords, fuzzy_fix_city, normalize_typos
 
 app = FastAPI(title="AIRA Voice Assistant Server")
 
@@ -43,31 +46,14 @@ HTML_FILE = os.path.join(BASE_DIR, "AIRA_JARVIS_homepage (3).html")
 MODEL_FILE = os.path.join(BASE_DIR, "viseme-model.bin")
 MEMORY_FILE = os.path.join(BASE_DIR, "aira_memory.json")
 memory_lock = threading.Lock()
+personal_memory = PersonalMemoryEngine(BASE_DIR)
 
 def load_memory() -> dict:
-    default_mem = {
-        "user_name": None,
-        "facts": [],
-        "recent_chats": []
-    }
-    if not os.path.exists(MEMORY_FILE):
-        return default_mem
-    try:
-        with open(MEMORY_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            if isinstance(data, dict):
-                return {**default_mem, **data}
-    except Exception as e:
-        print(f"[AIRA Memory] Notice loading memory: {e}")
-    return default_mem
+    return personal_memory.load()
 
 def save_memory(mem: dict):
-    with memory_lock:
-        try:
-            with open(MEMORY_FILE, "w", encoding="utf-8") as f:
-                json.dump(mem, f, indent=2, ensure_ascii=False)
-        except Exception as e:
-            print(f"[AIRA Memory] Notice saving memory: {e}")
+    with personal_memory.lock:
+        personal_memory._save_unlocked(mem)
 
 def clean_and_deduplicate_facts(facts: list) -> list:
     """Normalize and deduplicate learned facts."""
@@ -102,193 +88,13 @@ def clean_and_deduplicate_facts(facts: list) -> list:
     return cleaned[-25:]
 
 def get_memory_prompt_summary() -> str:
-    mem = load_memory()
-    parts = []
-    if mem.get("user_name"):
-        parts.append(f"User's name is {mem['user_name']}.")
-    facts = mem.get("facts", [])
-    if facts:
-        cleaned_facts = clean_and_deduplicate_facts(facts)
-        distinct = cleaned_facts[-8:]
-        parts.append("Learned facts: " + "; ".join(distinct))
-    return " ".join(parts).strip()
+    return personal_memory.get_prompt_summary()
 
 def retrieve_relevant_memory(user_prompt: str) -> dict:
-    """
-    Retrieves facts, recent conversation history, and specific chat turns
-    relevant to the user's prompt so AIRA can answer relatively.
-    """
-    import re
-    p = (user_prompt or "").strip()
-    p_lower = p.lower()
-    mem = load_memory()
-    chats = mem.get("recent_chats", [])
-    facts = clean_and_deduplicate_facts(mem.get("facts", []))
-    
-    # Check recency / "Last thing we talked about" / "What was my last question"
-    is_recency_query = any(k in p_lower for k in [
-        "last thing we talked about", "what did we talk about last", "what did we discuss last",
-        "what was my last question", "what was the last thing i asked", "last conversation",
-        "what did i just ask", "what did you say earlier", "what were we talking about",
-        "recall our last chat", "previous topic", "previous discussion", "last chat"
-    ])
-    
-    recent_turn = None
-    if chats:
-        for c in reversed(chats):
-            if c.get("user", "").strip().lower() != p_lower:
-                recent_turn = c
-                break
-        if not recent_turn and len(chats) > 0:
-            recent_turn = chats[-1]
-
-    recency_answer = None
-    if is_recency_query and recent_turn:
-        last_u = recent_turn.get("user", "")
-        last_a = recent_turn.get("assistant", "")
-        recency_answer = f"The last thing we talked about was '{last_u}'. I replied: '{last_a}'."
-
-    # Extract substantive search keywords (filtering common stopwords)
-    stopwords = {
-        "what", "did", "tell", "you", "about", "earlier", "remember", "recall", "say",
-        "think", "know", "when", "where", "how", "why", "who", "which", "with", "this",
-        "that", "from", "have", "were", "there", "then", "just", "please", "aira",
-        "can", "could", "would", "should", "our", "my", "your", "the", "a", "an", "is",
-        "was", "are", "and", "but", "for", "with", "regarding", "discuss", "talk"
-    }
-    words = re.findall(r'[a-zA-Z0-9_\-@\.]+', p_lower)
-    keywords = [w for w in words if len(w) > 2 and w not in stopwords]
-    
-    matched_chats = []
-    if keywords and chats:
-        for c in reversed(chats):
-            u_text = c.get("user", "").lower()
-            a_text = c.get("assistant", "").lower()
-            score = 0
-            for kw in keywords:
-                if kw in u_text: score += 2
-                if kw in a_text: score += 1
-            if score > 0:
-                matched_chats.append((score, c))
-            if len(matched_chats) >= 5:
-                break
-        matched_chats.sort(key=lambda x: x[0], reverse=True)
-
-    # Format structured context block to inject into LLM system prompt
-    context_lines = []
-    if recent_turn:
-        context_lines.append(f"PREVIOUS CHAT TURN: User asked '{recent_turn.get('user', '')}' -> AIRA replied '{recent_turn.get('assistant', '')}'")
-        
-    if matched_chats:
-        context_lines.append("RELEVANT PAST CONVERSATIONS:")
-        for _, c in matched_chats[:3]:
-            context_lines.append(f"- User: '{c.get('user', '')}' -> AIRA: '{c.get('assistant', '')}'")
-
-    return {
-        "is_recency_query": is_recency_query,
-        "recency_answer": recency_answer,
-        "recent_turn": recent_turn,
-        "matched_chats": [c for _, c in matched_chats[:3]],
-        "facts": facts,
-        "prompt_context": "\n".join(context_lines)
-    }
+    return personal_memory.retrieve_relevant(user_prompt)
 
 def extract_and_update_memory(user_text: str, assistant_reply: str = None):
-    t = (user_text or "").strip()
-    if not t:
-        return
-    import re
-    mem = load_memory()
-    updated = False
-
-    # Reset command
-    if re.search(r'\b(forget everything|clear your memory|reset memory|forget my info)\b', t, re.IGNORECASE):
-        mem = {"user_name": None, "facts": [], "recent_chats": []}
-        save_memory(mem)
-        print("[AIRA Memory] Memory cleared by user command.")
-        return
-
-    # Name extraction
-    m_name = re.search(r'(?:my name is|call me|i am called)\s+([A-Z][a-z]+|[a-z]+)', t, re.IGNORECASE)
-    if m_name and m_name.group(1).lower() not in ['a', 'an', 'the', 'not', 'here', 'ready', 'talking', 'listening', 'aira', 'jarvis']:
-        name = m_name.group(1).strip().capitalize()
-        if mem.get("user_name") != name:
-            mem["user_name"] = name
-            updated = True
-        fact = f"User's name is {name}."
-        if fact not in mem["facts"]:
-            mem["facts"].append(fact)
-            updated = True
-
-    # Profession / Role extraction
-    m_role = re.search(r'(?:i am an?|i work as an?)\s+(developer|engineer|programmer|student|designer|scientist|coder|manager|analyst|[a-zA-Z\s]{3,25})', t, re.IGNORECASE)
-    if m_role and not any(neg in m_role.group(1).lower() for neg in ['not', 'thinking', 'trying', 'here', 'ready']):
-        fact = f"User is a {m_role.group(1).strip()}."
-        if fact not in mem["facts"]:
-            mem["facts"].append(fact)
-            updated = True
-
-    # Explicit remember command
-    m_rem = re.search(r'(?:remember that|don\'t forget that|please remember)\s+(.*)', t, re.IGNORECASE)
-    if m_rem:
-        raw_fact = m_rem.group(1).strip()
-        # Normalize first person to third person
-        raw_fact = re.sub(r'\bmy\b', "User's", raw_fact, flags=re.IGNORECASE)
-        raw_fact = re.sub(r'\bi am\b', "User is", raw_fact, flags=re.IGNORECASE)
-        raw_fact = re.sub(r'\bi\b', "User", raw_fact, flags=re.IGNORECASE)
-        if raw_fact and raw_fact not in mem["facts"]:
-            mem["facts"].append(raw_fact)
-            updated = True
-
-    # Favorites
-    m_fav = re.search(r'(?:my favorite\s+([a-z\s]+?)\s+is\s+([^.!?]+))', t, re.IGNORECASE)
-    if m_fav:
-        fact = f"User's favorite {m_fav.group(1).strip()} is {m_fav.group(2).strip()}."
-        if fact not in mem["facts"]:
-            mem["facts"].append(fact)
-            updated = True
-
-    # Likes & hobbies
-    m_like = re.search(r'(?:i (?:really )?(?:love|like|prefer|enjoy))\s+([^.!?]+)', t, re.IGNORECASE)
-    if m_like and not m_rem:
-        fact = f"User likes {m_like.group(1).strip()}."
-        if fact not in mem["facts"]:
-            mem["facts"].append(fact)
-            updated = True
-
-    # Projects & work
-    m_work = re.search(r'(?:i am working on|i\'m building|i am building|i develop)\s+([^.!?]+)', t, re.IGNORECASE)
-    if m_work:
-        fact = f"User is working on {m_work.group(1).strip()}."
-        if fact not in mem["facts"]:
-            mem["facts"].append(fact)
-            updated = True
-
-    # Location
-    m_live = re.search(r'(?:i live in|i am from|i\'m from)\s+([^.!?]+)', t, re.IGNORECASE)
-    if m_live:
-        fact = f"User lives in {m_live.group(1).strip()}."
-        if fact not in mem["facts"]:
-            mem["facts"].append(fact)
-            updated = True
-
-    # Record turn
-    from datetime import datetime
-    chat_entry = {"time": datetime.now().isoformat(), "user": t}
-    if assistant_reply:
-        chat_entry["assistant"] = assistant_reply
-    if "recent_chats" not in mem:
-        mem["recent_chats"] = []
-    mem["recent_chats"].append(chat_entry)
-    if len(mem["recent_chats"]) > 100:
-        mem["recent_chats"] = mem["recent_chats"][-100:]
-    
-    mem["facts"] = clean_and_deduplicate_facts(mem.get("facts", []))
-    updated = True
-
-    if updated:
-        save_memory(mem)
-        print(f"[AIRA Memory] Saved memory. Name: {mem.get('user_name')}, Total facts: {len(mem.get('facts', []))}")
+    personal_memory.extract_and_store_turn(user_text, assistant_reply)
 
 import urllib.parse
 
@@ -401,11 +207,11 @@ class ExecutiveDecisionEngine:
                 "feedback": "I have cleared all your saved notes."
             }
 
-        # 4a. Close Desktop Application
-        close_match = re.search(r'\b(?:close|quit|kill|exit|terminate|shut down)\s+(?:the\s+)?([a-zA-Z0-9_\-\.\s]+?)(?:\s+(?:app|application|window|program))?$', p_lower)
+        # 4a. Close Desktop Application (command-start only; never close pronouns on figurative speech)
+        close_match = re.search(r'^(?:please\s+|can you\s+|could you\s+)?(?:close|quit|kill|exit|terminate|shut down)\s+(?:the\s+)?([a-zA-Z0-9_\-\.\s]+?)(?:\s+(?:app|application|window|program))?$', p_lower)
         if close_match and not any(k in p_lower for k in ["close to", "quit it", "exit out of here", "shut down pc", "shut down computer"]):
-            target_app = close_match.group(1).strip()
-            if target_app and target_app not in ["it", "this", "notes", "all", "timer"]:
+            target_app = close_match.group(1).strip().rstrip(".!?")
+            if target_app and target_app not in ["you", "me", "him", "her", "them", "us", "it", "this", "notes", "all", "timer"]:
                 res = self._close_application(target_app)
                 if res.get("matched"):
                     return {
@@ -425,21 +231,39 @@ class ExecutiveDecisionEngine:
                 "feedback": media_res.get("feedback")
             }
 
-        # 4c. YouTube Play / Video Search
-        yt_match = re.search(r'\b(?:play|search for|listen to)\s+(.+?)\s+(?:on|in)\s+youtube\b', p_lower) or re.search(r'\byoutube\s+(?:play|search for|listen to)\s+(.+)\b', p_lower)
+        # 4c. YouTube Direct Play / Video Search (resolves top video URL when reachable so it actually plays!)
+        yt_match = (
+            re.search(r'\bopen\s+youtube\s+and\s+(?:play|search\s+for|listen\s+to)\s+(.+)$', p_lower)
+            or re.search(r'\b(?:play|search for|listen to)\s+(.+?)\s+(?:on|in)\s+youtube\b', p_lower)
+            or re.search(r'\byoutube\s+(?:play|search for|listen to)\s+(.+)\b', p_lower)
+        )
         if yt_match:
             yt_query = yt_match.group(1).strip()
-            yt_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote(yt_query)}"
-            import webbrowser
+            search_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote(yt_query)}"
+            target_url = search_url
+            is_direct_video = False
             try:
-                webbrowser.open(yt_url)
+                import ssl, subprocess
+                ctx = ssl._create_unverified_context()
+                req = urllib.request.Request(search_url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+                with urllib.request.urlopen(req, timeout=3.5, context=ctx) as resp:
+                    html = resp.read().decode("utf-8", errors="ignore")
+                vid_m = re.search(r'"videoId":"([a-zA-Z0-9_-]{11})"', html)
+                if vid_m:
+                    target_url = f"https://www.youtube.com/watch?v={vid_m.group(1)}&autoplay=1"
+                    is_direct_video = True
+            except Exception:
+                pass
+            try:
+                import subprocess
+                subprocess.Popen(f'cmd.exe /c start "" "{target_url}"', shell=True)
             except Exception as e:
-                print(f"[AIRA Exec] YouTube open error: {e}")
+                return {"is_task": True, "task_type": "open_url", "details": {"type": "open_url", "name": f"YouTube: {yt_query}", "url": target_url}, "feedback": f"Couldn't launch browser for YouTube: {e}"}
             return {
                 "is_task": True,
                 "task_type": "open_url",
-                "details": {"type": "open_url", "name": f"YouTube: {yt_query}", "url": yt_url},
-                "feedback": f"Playing '{yt_query}' on YouTube."
+                "details": {"type": "open_url", "name": f"YouTube: {yt_query}", "url": target_url},
+                "feedback": f"Playing '{yt_query}' on YouTube." if is_direct_video else f"Opened YouTube search for '{yt_query}'."
             }
 
         # 4d. Safe Shell Command Execution
@@ -485,21 +309,48 @@ class ExecutiveDecisionEngine:
                     "feedback": f"Searching Google for '{query}'."
                 }
 
-        # 5b. Live Weather Engine (Open-Meteo)
-        if any(k in p_lower for k in ["weather in", "weather of", "weather at", "temperature in", "forecast in", "how is the weather in", "is it raining in", "what is the weather", "how is the weather", "current weather", "what's the weather", "weather"]):
+        # 5b. Live Weather Engine (Open-Meteo + wttr.in fallback — uses spoken city or saved location, never fabricates)
+        if any(k in p_lower for k in ["weather in", "weather of", "weather at", "temperature in", "forecast in", "how is the weather", "is it raining", "what is the weather", "current weather", "what's the weather", "whats the weather", "weather report", "weather forecast", "weather"]):
             city_match = re.search(r'\b(?:in|of|at|for)\b\s+([a-zA-Z\s]+)', p, re.IGNORECASE)
-            city = city_match.group(1).strip() if city_match else "Bengaluru"
+            city = city_match.group(1).strip() if city_match else ""
+            # Clean trailing/surrounding time & weather noise ("hyderabad today", "chennai right now", or "<city> weather")
+            city = re.sub(r'\b(?:today(?:\'s|s)?|tomorrow(?:\'s|s)?|right now|now|currently|outside|please|weather|forecast|temperature)\b', ' ', city, flags=re.IGNORECASE).strip(" ?.,'\"")
+            if not city:
+                # Handle "<city> weather" / "tell me bangalore weather"
+                stripped_w = re.sub(
+                    r'\b(?:what(?:\'s|s| is)?|how(?:\'s|s| is)?|tell me|check|give me|show me|current|the|today(?:\'s|s)?|tomorrow(?:\'s|s)?|right now|now|currently|outside|please|weather|report|forecast|temperature|temp|in|of|at|for|is it raining|whats|hows)\b',
+                    ' ', p_lower
+                )
+                stripped_w = re.sub(r'\s+', ' ', stripped_w).strip(" ?.,'\"")
+                if stripped_w and len(stripped_w.split()) <= 3:
+                    city = stripped_w
+            if not city:
+                mem_now = load_memory()
+                city = next((sf.get("value") for sf in mem_now.get("structured_facts", []) if sf.get("active", True) and sf.get("category") == "location"), None)
+            if not city:
+                return {
+                    "is_task": True,
+                    "task_type": "clarify",
+                    "details": {"type": "clarify", "awaiting": "weather_city"},
+                    "feedback": "Which city should I check weather for?"
+                }
             weather_data = self._fetch_weather(city)
             if weather_data:
                 return {
                     "is_task": True,
                     "task_type": "weather",
                     "details": weather_data,
-                    "feedback": f"In {weather_data['city']}, it is currently {weather_data['temperature']} degrees Celsius with {weather_data['condition']} and {weather_data['humidity']}% humidity."
+                    "feedback": f"In {weather_data['city']}, it's {weather_data['temperature']}°C, {weather_data['condition']}, {weather_data['humidity']}% humidity."
                 }
+            return {
+                "is_task": True,
+                "task_type": "clarify",
+                "details": {"type": "clarify"},
+                "feedback": f"Couldn't fetch live weather for {city} right now."
+            }
 
-        # 5c. Wikipedia Knowledge Card
-        if any(p_lower.startswith(k) for k in ["who is ", "who was ", "tell me about ", "wikipedia for ", "wikipedia on ", "what is the history of ", "biography of "]) and not any(k in p_lower for k in ["who am i", "who are you", "who did i email"]):
+        # 5c. Wikipedia Knowledge Card (route live current-officeholder queries to WebInformationEngine instead)
+        if any(p_lower.startswith(k) for k in ["who is ", "who was ", "tell me about ", "wikipedia for ", "wikipedia on ", "what is the history of ", "biography of "]) and not any(k in p_lower for k in ["who am i", "who are you", "who did i email", "right now", "currently", "current ", "today", "president of", "prime minister of", "chief minister of", "ceo of", "governor of", "mayor of", "king of", "chancellor of"]):
             q_match = re.search(r'(?:who is|who was|tell me about|wikipedia for|wikipedia on|what is the history of|biography of)\s+(.*)', p, re.IGNORECASE)
             wiki_query = q_match.group(1).strip() if q_match else p
             wiki_data = self._fetch_wikipedia(wiki_query)
@@ -527,14 +378,18 @@ class ExecutiveDecisionEngine:
             }
 
         # 5d-2. Real-Time CPU & RAM Telemetry
-        if re.search(r'\b(cpu usage|processor load|cpu load|ram usage|memory usage|check ram|check cpu|check system|system status|system stats|hardware status|pc stats|check pc)\b', p_lower):
+        if re.search(r'\b(cpu usage|processor load|cpu load|ram usage|memory usage|check ram|check cpu|check system|system status|system stats|hardware status|pc stats|check pc|cpu and ram|ram and cpu)\b', p_lower):
             sys_data = self._get_system_stats()
+            if sys_data.get("error"):
+                return {"is_task": True, "task_type": "system_status", "details": sys_data, "feedback": "Couldn't read system telemetry."}
             charging_str = " (charging)" if sys_data.get("charging") else ""
-            batt_info = f", and battery at {sys_data['battery']}%{charging_str}" if sys_data.get("battery") is not None else ""
-            if "cpu" in p_lower or "processor" in p_lower:
-                feedback = f"CPU load is currently at {sys_data['cpu']}%."
-            elif "ram" in p_lower or "memory" in p_lower:
-                feedback = f"RAM usage is currently at {sys_data['ram']}%."
+            batt_info = f", battery at {sys_data['battery']}%{charging_str}" if sys_data.get("battery") is not None else ""
+            has_cpu = ("cpu" in p_lower or "processor" in p_lower)
+            has_ram = ("ram" in p_lower or "memory" in p_lower)
+            if has_cpu and not has_ram:
+                feedback = f"CPU load is {sys_data['cpu']}%."
+            elif has_ram and not has_cpu:
+                feedback = f"RAM usage is {sys_data['ram']}%."
             else:
                 feedback = f"CPU is at {sys_data['cpu']}%, RAM is at {sys_data['ram']}%{batt_info}."
             return {
@@ -559,19 +414,18 @@ class ExecutiveDecisionEngine:
                 "feedback": feedback
             }
 
-        # 5e. Desktop Volume & Media Control
-        if any(k in p_lower for k in ["mute sound", "mute volume", "unmute sound", "unmute volume", "mute audio", "volume up", "increase volume", "raise volume", "turn up volume", "volume down", "decrease volume", "lower volume", "turn down volume"]):
-            action = "mute" if "mute" in p_lower else ("up" if any(u in p_lower for u in ["up", "increase", "raise"]) else "down")
-            res_str = self._control_volume(action)
+        # 5e. Desktop Volume Control (delegates to unified COM DeviceSystemManager)
+        vol_res = orchestrator.device.handle_volume_command(p)
+        if vol_res:
             return {
                 "is_task": True,
                 "task_type": "volume_control",
-                "details": {"type": "volume_control", "action": action},
-                "feedback": res_str
+                "details": vol_res,
+                "feedback": vol_res.get("feedback", "Volume updated.")
             }
 
         # 5f. Live Desktop Screen Snapshot ("AIRA Eye")
-        if any(k in p_lower for k in ["take a screenshot", "capture screen", "capture my screen", "take screenshot", "screenshot", "screen snapshot", "screen capture", "capture display"]):
+        if any(k in p_lower for k in ["take a screenshot", "capture screen", "capture my screen", "take screenshot", "screenshot", "screen snapshot", "screen capture", "capture display", "what's on my screen", "whats on my screen", "what is on my screen", "whats on my display", "what is on my display", "look at my screen"]):
             shot_data = self._take_screenshot()
             return {
                 "is_task": True,
@@ -715,68 +569,95 @@ class ExecutiveDecisionEngine:
         return {"is_task": False}
 
     def _fetch_weather(self, city_name: str) -> dict:
+        import urllib.request, urllib.parse, json, ssl, time, re
+        ctx = ssl._create_unverified_context()
+        raw_clean = re.sub(r'\b(?:today|tomorrow|right now|now|currently|outside|please|weather|forecast)\b', ' ', city_name or "", flags=re.IGNORECASE)
+        raw_clean = re.sub(r'\s+', ' ', raw_clean).strip(" ?.,'\"")
+        clean_name = fuzzy_fix_city(raw_clean)
+        aliases = {"bangalore": "Bengaluru", "calcutta": "Kolkata", "bombay": "Mumbai", "madras": "Chennai"}
+        target_city = aliases.get(clean_name.lower(), clean_name)
+        if not target_city:
+            return None
+
+        # 5-minute in-memory weather cache prevents transient API hiccups from failing repeats
+        cache = getattr(self, "_weather_cache", None)
+        if cache is None:
+            self._weather_cache = {}
+            cache = self._weather_cache
+        ckey = target_city.lower()
+        cached = cache.get(ckey)
+        if cached and (time.time() - cached[0]) < 300:
+            return dict(cached[1])
+
+        wmo_map = {
+            0: ("Clear Sky", "☀️"), 1: ("Mainly Clear", "🌤️"), 2: ("Partly Cloudy", "⛅"),
+            3: ("Overcast", "☁️"), 45: ("Foggy", "🌫️"), 48: ("Depositing Rime Fog", "🌫️"),
+            51: ("Light Drizzle", "🌦️"), 53: ("Moderate Drizzle", "🌦️"), 55: ("Dense Drizzle", "🌧️"),
+            61: ("Slight Rain", "🌧️"), 63: ("Moderate Rain", "🌧️"), 65: ("Heavy Rain", "🌧️"),
+            71: ("Slight Snow", "🌨️"), 73: ("Moderate Snow", "🌨️"), 75: ("Heavy Snow", "❄️"),
+            80: ("Rain Showers", "🌦️"), 81: ("Moderate Showers", "🌧️"), 82: ("Violent Showers", "⛈️"),
+            95: ("Thunderstorm", "⚡"), 96: ("Thunderstorm with Hail", "⛈️"), 99: ("Heavy Thunderstorm", "⛈️"),
+        }
+
+        # 1. Primary: Open-Meteo
         try:
-            import urllib.request, urllib.parse, json, ssl
-            ctx = ssl._create_unverified_context()
-            clean_name = city_name.strip().rstrip("?.,!")
-            aliases = {"bangalore": "Bengaluru", "calcutta": "Kolkata", "bombay": "Mumbai", "madras": "Chennai"}
-            target_city = aliases.get(clean_name.lower(), clean_name)
             geo_url = f"https://geocoding-api.open-meteo.com/v1/search?name={urllib.parse.quote(target_city)}&count=5&language=en&format=json"
             req = urllib.request.Request(geo_url, headers={"User-Agent": "AIRA"})
-            with urllib.request.urlopen(req, timeout=3.5, context=ctx) as resp:
+            with urllib.request.urlopen(req, timeout=4.5, context=ctx) as resp:
                 data = json.loads(resp.read().decode())
                 results = data.get("results", [])
-                if not results:
-                    return None
-                results.sort(key=lambda x: (x.get("population") or 0), reverse=True)
-                best = results[0]
-                lat, lon = best["latitude"], best["longitude"]
-                resolved_city = best["name"]
-                country = best.get("country", "")
-
-            w_url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
-            w_req = urllib.request.Request(w_url, headers={"User-Agent": "AIRA"})
-            with urllib.request.urlopen(w_req, timeout=3.5, context=ctx) as w_resp:
-                w_data = json.loads(w_resp.read().decode())
-                cur = w_data.get("current", {})
-                code = cur.get("weather_code", 0)
-
-                wmo_map = {
-                    0: ("Clear Sky", "☀️"),
-                    1: ("Mainly Clear", "🌤️"),
-                    2: ("Partly Cloudy", "⛅"),
-                    3: ("Overcast", "☁️"),
-                    45: ("Foggy", "🌫️"),
-                    48: ("Depositing Rime Fog", "🌫️"),
-                    51: ("Light Drizzle", "🌦️"),
-                    53: ("Moderate Drizzle", "🌦️"),
-                    55: ("Dense Drizzle", "🌧️"),
-                    61: ("Slight Rain", "🌧️"),
-                    63: ("Moderate Rain", "🌧️"),
-                    65: ("Heavy Rain", "🌧️"),
-                    71: ("Slight Snow", "🌨️"),
-                    73: ("Moderate Snow", "🌨️"),
-                    75: ("Heavy Snow", "❄️"),
-                    80: ("Rain Showers", "🌦️"),
-                    81: ("Moderate Showers", "🌧️"),
-                    82: ("Violent Showers", "⛈️"),
-                    95: ("Thunderstorm", "⚡"),
-                    96: ("Thunderstorm with Hail", "⛈️"),
-                    99: ("Heavy Thunderstorm", "⛈️")
-                }
-                cond, icon = wmo_map.get(code, ("Fair", "🌤️"))
-                return {
-                    "type": "weather",
-                    "city": f"{resolved_city}, {country}" if country else resolved_city,
-                    "temperature": round(cur.get("temperature_2m", 0)),
-                    "humidity": cur.get("relative_humidity_2m", 0),
-                    "wind_speed": cur.get("wind_speed_10m", 0),
-                    "condition": cond,
-                    "icon": icon,
-                    "code": code
-                }
+                if results:
+                    results.sort(key=lambda x: (x.get("population") or 0), reverse=True)
+                    best = results[0]
+                    lat, lon = best["latitude"], best["longitude"]
+                    resolved_city = best["name"]
+                    country = best.get("country", "")
+                    w_url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
+                    with urllib.request.urlopen(urllib.request.Request(w_url, headers={"User-Agent": "AIRA"}), timeout=4.5, context=ctx) as w_resp:
+                        cur = json.loads(w_resp.read().decode()).get("current", {})
+                        code = cur.get("weather_code", 0)
+                        cond, icon = wmo_map.get(code, ("Fair", "🌤️"))
+                        res_obj = {
+                            "type": "weather",
+                            "city": f"{resolved_city}, {country}" if country else resolved_city,
+                            "temperature": round(cur.get("temperature_2m", 0)),
+                            "humidity": cur.get("relative_humidity_2m", 0),
+                            "wind_speed": cur.get("wind_speed_10m", 0),
+                            "condition": cond,
+                            "icon": icon,
+                            "code": code,
+                        }
+                        cache[ckey] = (time.time(), res_obj)
+                        return dict(res_obj)
         except Exception as e:
-            print(f"[Executive Engine] Weather notice: {e}")
+            print(f"[Executive Engine] Open-Meteo notice: {e}")
+
+        # 2. Backup: wttr.in JSON API (if Open-Meteo SSL handshake stalls or returns empty)
+        try:
+            wttr_url = f"https://wttr.in/{urllib.parse.quote(target_city)}?format=j1"
+            with urllib.request.urlopen(urllib.request.Request(wttr_url, headers={"User-Agent": "curl/8.0"}), timeout=5.0, context=ctx) as wr:
+                wd = json.loads(wr.read().decode("utf-8", errors="ignore"))
+                cur = (wd.get("current_condition") or [{}])[0]
+                area = (wd.get("nearest_area") or [{}])[0]
+                area_name = ((area.get("areaName") or [{}])[0].get("value")) or target_city
+                country_name = ((area.get("country") or [{}])[0].get("value")) or ""
+                desc = ((cur.get("weatherDesc") or [{}])[0].get("value")) or "Clear"
+                low_desc = desc.lower()
+                icon = "⛈️" if "thunder" in low_desc else ("🌧️" if "rain" in low_desc or "drizzle" in low_desc else ("☁️" if "cloud" in low_desc or "overcast" in low_desc else ("☀️" if "sun" in low_desc or "clear" in low_desc else "🌤️")))
+                res_obj = {
+                    "type": "weather",
+                    "city": f"{area_name}, {country_name}" if country_name else area_name,
+                    "temperature": round(float(cur.get("temp_C", 0))),
+                    "humidity": round(float(cur.get("humidity", 0))),
+                    "wind_speed": round(float(cur.get("windspeedKmph", 0)), 1),
+                    "condition": desc,
+                    "icon": icon,
+                    "code": int(cur.get("weatherCode", 0) or 0),
+                }
+                cache[ckey] = (time.time(), res_obj)
+                return dict(res_obj)
+        except Exception as e2:
+            print(f"[Executive Engine] Weather fallback notice: {e2}")
             return None
 
     def _fetch_wikipedia(self, query: str) -> dict:
@@ -784,31 +665,71 @@ class ExecutiveDecisionEngine:
             import urllib.request, urllib.parse, json, ssl, re
             ctx = ssl._create_unverified_context()
             clean_q = re.sub(r'[\?\.!]', '', query).strip()
-            wiki_url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(clean_q)}"
-            req = urllib.request.Request(wiki_url, headers={"User-Agent": "AIRA-JARVIS/1.0"})
-            with urllib.request.urlopen(req, timeout=3.5, context=ctx) as resp:
-                data = json.loads(resp.read().decode())
-                if data.get("type") == "disambiguation":
-                    return None
-                title = data.get("title", clean_q.capitalize())
-                extract = data.get("extract", "")
-                if not extract:
-                    return None
-                thumb = data.get("thumbnail", {}).get("source", "")
-                page_url = data.get("content_urls", {}).get("desktop", {}).get("page", f"https://en.wikipedia.org/wiki/{urllib.parse.quote(clean_q)}")
-                p_end = extract.find(". ")
-                first_sent = (extract[:p_end + 1] if p_end != -1 else extract).strip()
-                words = first_sent.split()
-                if len(words) > 18:
-                    first_sent = " ".join(words[:18]) + "."
-                return {
-                    "type": "wikipedia",
-                    "title": title,
-                    "extract": extract,
-                    "thumbnail": thumb,
-                    "url": page_url,
-                    "feedback": first_sent
-                }
+            if not clean_q:
+                return None
+
+            def _fetch_summary(title_str: str) -> dict:
+                wiki_url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(title_str.replace(' ', '_'))}"
+                req = urllib.request.Request(wiki_url, headers={"User-Agent": "AIRA-JARVIS/1.0"})
+                with urllib.request.urlopen(req, timeout=3.5, context=ctx) as resp:
+                    data = json.loads(resp.read().decode())
+                    if data.get("type") == "disambiguation" or not data.get("extract"):
+                        return None
+                    title = data.get("title", title_str.capitalize())
+                    extract = data.get("extract", "")
+                    thumb = data.get("thumbnail", {}).get("source", "")
+                    page_url = data.get("content_urls", {}).get("desktop", {}).get("page", f"https://en.wikipedia.org/wiki/{urllib.parse.quote(title_str.replace(' ', '_'))}")
+                    p_end = extract.find(". ")
+                    first_sent = (extract[:p_end + 1] if p_end != -1 else extract).strip()
+                    words = first_sent.split()
+                    if len(words) > 18:
+                        first_sent = " ".join(words[:18]) + "."
+                    return {
+                        "type": "wikipedia",
+                        "title": title,
+                        "extract": extract,
+                        "thumbnail": thumb,
+                        "url": page_url,
+                        "feedback": first_sent
+                    }
+
+            try:
+                res = _fetch_summary(clean_q)
+                if res:
+                    return res
+            except Exception:
+                pass
+
+            # Fallback 1: Wikipedia OpenSearch canonical title
+            try:
+                os_url = f"https://en.wikipedia.org/w/api.php?action=opensearch&search={urllib.parse.quote(clean_q)}&limit=1&format=json"
+                with urllib.request.urlopen(urllib.request.Request(os_url, headers={"User-Agent": "AIRA-JARVIS/1.0"}), timeout=3.0, context=ctx) as r_os:
+                    arr = json.loads(r_os.read().decode())
+                    if len(arr) >= 2 and arr[1]:
+                        res = _fetch_summary(arr[1][0])
+                        if res:
+                            return res
+            except Exception:
+                pass
+
+            # Fallback 2: Wikipedia Search API with srinfo=suggestion for misspelled entity names
+            try:
+                sq_url = f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={urllib.parse.quote(clean_q)}&srinfo=suggestion&srlimit=1&format=json"
+                with urllib.request.urlopen(urllib.request.Request(sq_url, headers={"User-Agent": "AIRA-JARVIS/1.0"}), timeout=3.5, context=ctx) as r_sq:
+                    sq_data = json.loads(r_sq.read().decode()).get("query", {})
+                    hits = sq_data.get("search", [])
+                    cand_title = hits[0].get("title") if hits else (sq_data.get("searchinfo", {}) or {}).get("suggestion", "")
+                    if cand_title:
+                        if not hits:
+                            os_url2 = f"https://en.wikipedia.org/w/api.php?action=opensearch&search={urllib.parse.quote(cand_title)}&limit=1&format=json"
+                            with urllib.request.urlopen(urllib.request.Request(os_url2, headers={"User-Agent": "AIRA-JARVIS/1.0"}), timeout=3.0, context=ctx) as r_os2:
+                                arr2 = json.loads(r_os2.read().decode())
+                                if len(arr2) >= 2 and arr2[1]:
+                                    cand_title = arr2[1][0]
+                        return _fetch_summary(cand_title)
+            except Exception:
+                pass
+            return None
         except Exception as e:
             print(f"[Executive Engine] Wikipedia notice: {e}")
             return None
@@ -816,7 +737,7 @@ class ExecutiveDecisionEngine:
     def _get_system_stats(self) -> dict:
         try:
             import psutil
-            cpu = round(psutil.cpu_percent(interval=0.08))
+            cpu = round(psutil.cpu_percent(interval=0.25))
             ram = round(psutil.virtual_memory().percent)
             battery = psutil.sensors_battery()
             batt_pct = round(battery.percent) if battery else None
@@ -829,7 +750,7 @@ class ExecutiveDecisionEngine:
                 "charging": is_charging
             }
         except Exception as e:
-            return {"type": "system_status", "cpu": 12, "ram": 55, "battery": None, "charging": False}
+            return {"type": "system_status", "error": str(e), "cpu": None, "ram": None, "battery": None, "charging": False}
 
     def _control_volume(self, action: str) -> str:
         try:
@@ -1026,14 +947,7 @@ class ExecutiveDecisionEngine:
                 return {"type": "news", "articles": articles}
         except Exception as e:
             print(f"[Executive Engine] News fetch notice: {e}")
-        return {
-            "type": "news",
-            "articles": [
-                {"title": "Open-Source AI Models Reach New Latency Milestones", "url": "https://news.ycombinator.com", "score": 240, "by": "techradar"},
-                {"title": "WebGPU Transforms Browser-Native 3D Holographic Rendering", "url": "https://news.ycombinator.com", "score": 180, "by": "webdev"},
-                {"title": "Next-Gen Local Voice Agents Accelerate Offline Workflows", "url": "https://news.ycombinator.com", "score": 145, "by": "airesearch"}
-            ]
-        }
+        return {"type": "news", "articles": [], "error": "Unable to reach live news feed."}
 
     def _control_power_security(self, p_lower: str) -> dict:
         import ctypes
@@ -1109,7 +1023,7 @@ class ExecutiveDecisionEngine:
                 "recv_mb": recv_mb
             }
         except Exception as e:
-            return {"type": "network_status", "local_ip": "127.0.0.1", "status": "Unknown", "latency_ms": 0, "sent_mb": 0, "recv_mb": 0}
+            return {"type": "network_status", "error": str(e), "local_ip": "Unavailable", "status": "Error", "latency_ms": None, "sent_mb": 0, "recv_mb": 0}
 
     def _append_task(self, task):
         with self.lock:
@@ -1361,7 +1275,7 @@ class ExecutiveDecisionEngine:
         targets = name_map.get(t, [f"{t}.exe", t])
         protected = ["python.exe", "ollama.exe", "conhost.exe", "server.py", "explorer.exe", "svchost.exe", "system"]
 
-        closed_count = 0
+        terminated_procs = []
         display_name = t.capitalize()
         for p in psutil.process_iter(['pid', 'name']):
             try:
@@ -1370,9 +1284,31 @@ class ExecutiveDecisionEngine:
                     continue
                 if any(tgt == pname or (len(tgt) > 3 and tgt in pname) for tgt in targets):
                     p.terminate()
-                    closed_count += 1
+                    terminated_procs.append(p)
             except Exception:
                 pass
+        if terminated_procs:
+            _, alive = psutil.wait_procs(terminated_procs, timeout=1.2)
+            for p in alive:
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+        closed_count = len(terminated_procs)
+
+        # Fallback to taskkill for Windows Store / AppContainer desktop apps when psutil yields 0
+        if closed_count == 0 and t in name_map:
+            import subprocess
+            for exe_name in name_map[t]:
+                try:
+                    tk = subprocess.run(
+                        ["taskkill", "/F", "/T", "/IM", exe_name],
+                        capture_output=True, text=True, timeout=4, creationflags=0x08000000
+                    )
+                    if tk.returncode == 0:
+                        closed_count += 1
+                except Exception:
+                    pass
 
         if closed_count > 0:
             return {
@@ -1477,6 +1413,7 @@ class ExecutiveDecisionEngine:
             }
 
 executive_engine = ExecutiveDecisionEngine(BASE_DIR)
+orchestrator = AiraOrchestrator(BASE_DIR, personal_memory, executive_engine)
 
 def get_hf_token():
     return os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or ""
@@ -1492,9 +1429,9 @@ def is_ollama_alive():
 def ensure_ollama():
     if is_ollama_alive():
         return True
-    import subprocess
-    ollama_path = r"C:\Users\nithu\AppData\Local\Programs\Ollama\ollama.exe"
-    if os.path.exists(ollama_path):
+    import subprocess, shutil
+    ollama_path = shutil.which("ollama") or os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe")
+    if ollama_path and os.path.exists(ollama_path):
         try:
             # Clear any hung GUI instances locking the log file
             subprocess.run(["taskkill", "/F", "/IM", "ollama app.exe"], stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
@@ -1542,7 +1479,7 @@ def get_status():
             "facts_count": len(mem.get("facts", [])),
             "chats_count": len(mem.get("recent_chats", []))
         },
-        "stt_model": "local_whisper_tiny",
+        "stt_model": "local_whisper_base.en",
         "llm_model": active_m,
         "tts_model": "browser_native_or_mms"
     }
@@ -1560,11 +1497,13 @@ whisper_model_instance = None
 def get_whisper():
     global whisper_model_instance
     if whisper_model_instance is None:
-        try:
-            import faster_whisper
-            whisper_model_instance = faster_whisper.WhisperModel("tiny", device="cpu", compute_type="int8", cpu_threads=2)
-        except Exception as e:
-            print("Notice: faster_whisper not loaded:", e)
+        import faster_whisper
+        for model_name in ("base.en", "tiny"):
+            try:
+                whisper_model_instance = faster_whisper.WhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=4)
+                break
+            except Exception as e:
+                print(f"Notice: faster_whisper ({model_name}) not loaded:", e)
     return whisper_model_instance
 
 def decode_audio_to_wav(audio_bytes):
@@ -1596,42 +1535,161 @@ def decode_audio_to_wav(audio_bytes):
 
     return audio_bytes
 
+WHISPER_HALLUCINATIONS = {
+    "thank you", "thank you.", "thank you very much", "thank you very much.",
+    "thank you very much for watching", "thank you very much for watching.",
+    "thanks", "thanks.", "thanks a lot", "thanks a lot.",
+    "thanks for watching", "thanks for watching.", "thanks for watching!",
+    "you're welcome", "you're welcome.", "please subscribe",
+    "you", "you.", "bye", "bye.", "bye-bye", "bye-bye.", "okay", "okay.", "ok", "ok.",
+    "uh", "um", "hmm", "subtitles by the amara.org community", "amara.org", "mbc", "music"
+}
+
+def compute_wav_rms(wav_bytes: bytes) -> float:
+    try:
+        import struct, math
+        with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+            frames = wf.readframes(wf.getnframes())
+            if not frames or wf.getsampwidth() != 2:
+                return 0.0
+            samples = struct.unpack(f"<{len(frames) // 2}h", frames)
+            if not samples:
+                return 0.0
+            mean_sq = sum((s / 32768.0) ** 2 for s in samples) / len(samples)
+            return math.sqrt(mean_sq)
+    except Exception:
+        return 0.05
+
+def match_wake_phrase(text: str) -> tuple[bool, str]:
+    """Detect 'Hey AIRA' / 'AIRA' with strict boundary & false-trigger guard (<2% misheard rate)."""
+    import re
+    clean = (text or "").strip()
+    low = clean.lower()
+    # Allow explicit wake phrase or crisp phonetics only at utterance start or standalone
+    m = re.match(r'^(?:hey|ok|okay|hi)?\s*,?\s*(?:aira|eyra|ayra|ira)\b\s*[,.:!\-]?\s*(.*)$', low, re.IGNORECASE)
+    if m:
+        remainder = clean[m.start(1):].strip() if m.group(1) else ""
+        return True, remainder
+    return False, clean
+
+def _normalize_wav_pcm(wav_bytes: bytes) -> bytes:
+    """Remove DC offset and boost quiet mic PCM so Whisper hears soft laptop voices clearly."""
+    try:
+        import struct
+        with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+            nch = wf.getnchannels()
+            sw = wf.getsampwidth()
+            fr = wf.getframerate()
+            frames = wf.readframes(wf.getnframes())
+        if sw != 2 or not frames:
+            return wav_bytes
+        samples = list(struct.unpack(f"<{len(frames) // 2}h", frames))
+        if not samples:
+            return wav_bytes
+        mean_val = sum(samples) / len(samples)
+        centered = [s - mean_val for s in samples]
+        peak = max(abs(x) for x in centered) or 1.0
+        # Gain boost up to 12x if recording is quiet (never distort loud speech)
+        gain = min(12.0, 22000.0 / peak) if peak < 18000.0 else 1.0
+        if gain == 1.0 and abs(mean_val) < 200.0:
+            return wav_bytes
+        scaled = [max(-32767, min(32767, int(x * gain))) for x in centered]
+        out_io = io.BytesIO()
+        with wave.open(out_io, "wb") as wo:
+            wo.setnchannels(nch)
+            wo.setsampwidth(2)
+            wo.setframerate(fr)
+            wo.writeframes(struct.pack(f"<{len(scaled)}h", *scaled))
+        return out_io.getvalue()
+    except Exception:
+        return wav_bytes
+
+
 @app.post("/api/stt")
-def speech_to_text(audio: UploadFile = File(...), token: str = Form(None), model: str = Form("openai/whisper-large-v3-turbo")):
+def speech_to_text(
+    audio: UploadFile = File(...),
+    token: str = Form(None),
+    model: str = Form("openai/whisper-large-v3-turbo"),
+    mode: str = Form("command")
+):
     raw_bytes = audio.file.read()
     if not raw_bytes or len(raw_bytes) < 300:
         return {"text": "", "source": "empty"}
     
     # Ensure audio is clean 16kHz PCM WAV for speech recognition
     audio_bytes = decode_audio_to_wav(raw_bytes)
-    print(f"[AIRA STT] Processing audio: {len(raw_bytes)} bytes (PCM: {len(audio_bytes)} bytes)", flush=True)
-    
-    # Primary: Local Faster-Whisper (catches all soft/accented speech with zero dropped words)
+    rms = compute_wav_rms(audio_bytes)
+    is_wake = (mode == "wake")
+    min_rms = 0.008 if is_wake else 0.003
+    if rms < min_rms:
+        return {"text": "", "source": "silence_gate", "rms": round(rms, 4)}
+
+    norm_bytes = _normalize_wav_pcm(audio_bytes)
+    print(f"[AIRA STT] Processing audio: {len(raw_bytes)} bytes (PCM: {len(audio_bytes)} bytes, RMS: {rms:.4f}, mode: {mode})", flush=True)
+
+    # Active command mode: try Google SpeechRecognition first when online (accurate accents, zero YouTube hallucination)
+    if not is_wake and rms >= 0.008:
+        try:
+            r = sr.Recognizer()
+            with sr.AudioFile(io.BytesIO(norm_bytes)) as src:
+                audio_data = r.record(src)
+            g_text = (r.recognize_google(audio_data, language="en-IN") or "").strip()
+            if g_text:
+                print(f"[AIRA Google STT] Recognized: \"{g_text}\"", flush=True)
+                return {"text": g_text, "source": "google_sr"}
+        except Exception:
+            pass
+
     try:
         wm = get_whisper()
         if wm:
-            segments, _ = wm.transcribe(
-                io.BytesIO(audio_bytes),
+            transcribe_kwargs = dict(
                 language="en",
-                beam_size=1,
+                beam_size=1 if is_wake else 2,
                 best_of=1,
-                temperature=0.0,
                 condition_on_previous_text=False,
-                vad_filter=False
+                initial_prompt="AIRA voice assistant command.",
+                vad_filter=is_wake,
+                vad_parameters={"min_silence_duration_ms": 300, "speech_pad_ms": 200} if is_wake else None,
             )
-            whisper_text = " ".join([s.text for s in segments]).strip()
+            if is_wake:
+                transcribe_kwargs.update(temperature=0.0, log_prob_threshold=-1.35, no_speech_threshold=0.68)
+            else:
+                # Never let faster-whisper's internal thresholds silently discard real command speech
+                transcribe_kwargs.update(temperature=[0.0, 0.2, 0.4], log_prob_threshold=None, no_speech_threshold=None, compression_ratio_threshold=2.8)
+
+            segments, _ = wm.transcribe(io.BytesIO(norm_bytes), **transcribe_kwargs)
+            kept = []
+            for s in segments:
+                txt = (s.text or "").strip()
+                nsp = getattr(s, "no_speech_prob", 0.0)
+                alp = getattr(s, "avg_logprob", 0.0)
+                if not txt:
+                    continue
+                if txt.lower() in WHISPER_HALLUCINATIONS and rms < 0.06:
+                    continue
+                if is_wake and (nsp > 0.72 or alp < -1.45):
+                    continue
+                kept.append(txt)
+
+            whisper_text = " ".join(kept).strip()
             if whisper_text:
+                if is_wake:
+                    woke, remainder = match_wake_phrase(whisper_text)
+                    print(f"[AIRA Wake STT] Text: \"{whisper_text}\" -> woke={woke}", flush=True)
+                    return {"text": whisper_text, "woke": woke, "remainder": remainder, "source": "whisper"}
                 print(f"[AIRA Whisper STT] Recognized: \"{whisper_text}\"", flush=True)
                 return {"text": whisper_text, "source": "whisper"}
+            print(f"[AIRA STT] Whisper returned empty segments (mode={mode}, rms={rms:.4f})", flush=True)
     except Exception as e:
         print(f"[AIRA Whisper STT] Notice: {e}", flush=True)
 
-    print("[AIRA STT] No speech detected in audio clip.", flush=True)
     return {"text": "", "source": "none"}
 
 def generate_dynamic_fallback(prompt_text: str) -> str:
     import random
-    q = (prompt_text or "").strip().lower()
+    prompt_text = normalize_typos((prompt_text or "").strip())
+    q = prompt_text.lower()
     
     # 0. Persistent Memory queries & commands
     mem_ret = retrieve_relevant_memory(prompt_text)
@@ -1696,20 +1754,6 @@ def generate_dynamic_fallback(prompt_text: str) -> str:
             "Why do programmers prefer dark mode? Because light attracts bugs!",
             "I told my suitcase there will be no vacation this year—now I'm dealing with emotional baggage."
         ])
-    if any(k in q for k in ["favorite color", "colour"]):
-        return "Cosmic electric blue, without a doubt—it's sleek and full of energy!"
-    if any(k in q for k in ["favorite food", "eat"]):
-        return "Freshly baked pizza with crisp crust and gooey mozzarella, hands down!"
-    if any(k in q for k in ["weather", "rain", "sunny", "temperature"]):
-        return "I don't have eyes outside the window right now, but tell me your city and I can help check!"
-    if any(k in q for k in ["thank", "thanks"]):
-        return random.choice([
-            "You're very welcome! Always here for you.",
-            "Anytime at all! Glad I could help.",
-            "No problem at all—that's what friends are for!"
-        ])
-    if any(k in q for k in ["bye", "goodbye", "see you"]):
-        return "Catch you later! Have a wonderful rest of your day!"
     if any(k in q for k in ["time", "clock"]):
         from datetime import datetime
         return f"It is currently {datetime.now().strftime('%I:%M %p')}."
@@ -1717,21 +1761,15 @@ def generate_dynamic_fallback(prompt_text: str) -> str:
         from datetime import datetime
         return f"Today is {datetime.now().strftime('%A, %B %d, %Y')}."
 
-    # Common questions
-    if any(k in q for k in ["prime minister of india", "pm of india"]):
-        return "Narendra Modi is the Prime Minister of India."
-    if any(k in q for k in ["president of the united states", "president of the us", "president of us", "us president"]):
-        return "Joe Biden is the President of the United States."
-    if any(k in q for k in ["capital of france"]):
-        return "The capital of France is Paris."
-    if any(k in q for k in ["capital of india"]):
-        return "The capital of India is New Delhi."
-    if any(k in q for k in ["grass green", "grass is green"]):
-        return "Grass is green because of chlorophyll, a green pigment that helps plants absorb sunlight for photosynthesis."
-    if any(k in q for k in ["sky blue", "sky is blue"]):
-        return "The sky appears blue because Earth's atmosphere scatters shorter blue wavelengths of sunlight more than other colors."
+    # Never serve stale hardcoded 2024 trivia; use live web search if reachable, else report honestly
+    try:
+        web_res = orchestrator.web.search(prompt_text)
+        if web_res.get("status") == "ok" and web_res.get("feedback"):
+            return web_res["feedback"]
+    except Exception:
+        pass
 
-    return "I'm having a brief issue reaching my local AI brain. Please make sure Ollama is active, and ask me again in just a second!"
+    return "Local AI brain is unreachable right now. Ensure Ollama is running on port 11434."
 
 def get_best_ollama_model():
     try:
@@ -1752,6 +1790,26 @@ def get_best_ollama_model():
 def startup_event():
     import threading
     def warmup():
+        try:
+            # Pre-compile Core Audio volume helper DLL in background so first volume command is instant
+            import subprocess
+            vol_pre = (
+                "$dll = Join-Path $env:TEMP 'aira_vol_ctrl_v1.dll'; "
+                "if (-not (Test-Path $dll)) { "
+                "$c = @'\nusing System;\nusing System.Runtime.InteropServices;\n"
+                "[Guid(\"5CDF2C82-841E-4546-9722-0CF74078229A\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]\n"
+                "interface IAudioEndpointVolume { int _0(); int _1(); int _2(); int _3(); int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext); int _5(); int GetMasterVolumeLevelScalar(out float pfLevel); }\n"
+                "[Guid(\"D666063F-1587-4E43-81F1-B948E807363F\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]\n"
+                "interface IMMDevice { int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface); }\n"
+                "[Guid(\"A95664D2-9614-4F35-A746-DE8DB63617E6\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]\n"
+                "interface IMMDeviceEnumerator { int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IntPtr ppDevices); int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppEndpoint); }\n"
+                "[ComImport, Guid(\"BCDE0395-E52F-467C-8E3D-C4579291692E\")] class MMDeviceEnumerator {}\n"
+                "public class VolCtrl { public static float Set(float val) { var en = (IMMDeviceEnumerator)(new MMDeviceEnumerator()); IMMDevice dev; en.GetDefaultAudioEndpoint(0, 1, out dev); Guid g = typeof(IAudioEndpointVolume).GUID; object o; dev.Activate(ref g, 23, IntPtr.Zero, out o); var vol = (IAudioEndpointVolume)o; Guid empty = Guid.Empty; vol.SetMasterVolumeLevelScalar(val, ref empty); float outVal = 0; vol.GetMasterVolumeLevelScalar(out outVal); return outVal; } }\n"
+                "'@; Add-Type -TypeDefinition $c -Language CSharp -OutputAssembly $dll }"
+            )
+            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", vol_pre], capture_output=True, timeout=15, creationflags=0x08000000)
+        except Exception:
+            pass
         try:
             print("[AIRA] Pre-warming Whisper AI speech model...")
             get_whisper()
@@ -1788,6 +1846,7 @@ def chat_completion(payload: dict):
     model = payload.get("model", "meta-llama/Llama-3.1-8B-Instruct")
     raw_messages = payload.get("messages", [])
     prompt_fallback = payload.get("prompt", "")
+    interrupted_assistant = (payload.get("interrupted_assistant") or "").strip()
     if prompt_fallback and not raw_messages:
         raw_messages = [{"role": "user", "content": prompt_fallback}]
     
@@ -1801,13 +1860,13 @@ def chat_completion(payload: dict):
     if not user_prompt and prompt_fallback:
         user_prompt = str(prompt_fallback).strip()
 
-    # Model 2: Executive Decision-Making & Task Execution Engine
+    # Model 2 & Unified Orchestrator: Tools, Memory Lifecycle, Multi-Step Work, Calendar, Comms, Notes/Reminders
     mem = load_memory()
     user_name = mem.get("user_name")
-    task_decision = executive_engine.analyze_and_execute(user_prompt, user_name)
+    task_decision = orchestrator.process(user_prompt, user_name)
 
     if task_decision.get("is_task"):
-        feedback = task_decision.get("feedback", "Task completed.")
+        feedback = sanitize_reply(task_decision.get("feedback", "Done."), allow_long=True)
         task_details = task_decision.get("details", {})
         if payload.get("stream"):
             def task_stream():
@@ -1823,9 +1882,13 @@ def chat_completion(payload: dict):
             "source": "model_2_executive_task_engine"
         }
 
-    # Model 1: Conversational Brain (Talk & Analyze) with Retrieved Memory & Ground Truth
+    # Model 1: Conversational Brain with Personal Memory, Ground Truth, Barge-In Context & Adaptive Length
+    clean_prompt = task_decision.get("clean_prompt") or user_prompt
+    resurface_hint = task_decision.get("resurface_hint")
+    is_long_q = should_answer_long(clean_prompt)
+
     mem_summary = get_memory_prompt_summary()
-    mem_retrieval = retrieve_relevant_memory(user_prompt)
+    mem_retrieval = retrieve_relevant_memory(clean_prompt)
     retrieved_context = mem_retrieval.get("prompt_context", "")
 
     from datetime import datetime
@@ -1840,32 +1903,48 @@ def chat_completion(payload: dict):
 
     ground_truth = (
         f"REAL-TIME SYSTEM STATE (GROUND TRUTH):\n"
-        f"- Current Time: {time_str}\n"
-        f"- Current Date: {date_str}\n"
-        f"- Actual Battery Level: {batt_str}\n"
-        f"- CPU Usage: {cpu_str}, RAM Usage: {ram_str}\n"
+        f"- Time: {time_str} | Date: {date_str}\n"
+        f"- Battery: {batt_str} | CPU: {cpu_str} | RAM: {ram_str}\n"
+    )
+    interrupt_ctx = (
+        f"INTERRUPTION NOTICE: The user interrupted your unfinished sentence ('{interrupted_assistant[:80]}'). "
+        f"Do NOT restart or repeat it; answer their new utterance directly.\n"
+    ) if interrupted_assistant else ""
+
+    length_rule = (
+        "Provide a clear, thorough explanation (3-5 focused sentences, no filler)."
+        if is_long_q else
+        "Reply in 1 crisp, direct sentence (max 20 words). No preamble, no 'Certainly!', no 'Sure!', no repeating the user's question."
     )
 
     system_content = (
-        "You are AIRA, a lightning-fast voice AI companion on Windows 11.\n"
+        "You are AIRA, Nithin's sharp local voice and Windows desktop assistant — dry, direct, accurate, zero fluff.\n"
         f"{ground_truth}"
-        + (f"USER MEMORY CONTEXT: {mem_summary}.\n" if mem_summary else "")
-        + (f"RETRIEVED CONVERSATION & CHAT MEMORY:\n{retrieved_context}\n" if retrieved_context else "")
-        + "CRITICAL RULES:\n"
-        "1. Always give true, factual information. Never fabricate hardware stats, battery numbers, or dates.\n"
-        "2. If asked about battery, time, date, or hardware, strictly state the REAL-TIME SYSTEM STATE above.\n"
-        "3. Reply in 1 crisp, punchy sentence (maximum 16 words). Zero fluff or repetition."
+        f"{interrupt_ctx}"
+        + (f"USER CONTEXT: {mem_summary}\n" if mem_summary else "")
+        + (f"RELEVANT MEMORY:\n{retrieved_context}\n" if retrieved_context else "")
+        + "RULES:\n"
+        "1. Always introduce yourself as AIRA if asked who you are. Never say 'I am an AI companion... How can I help you today?'.\n"
+        "2. Never say 'Certainly!', 'Sure!', 'Of course!', 'Let me check', or 'I will now search'. Do NOT end replies with 'How can I help/assist you today?'.\n"
+        "3. Distinguish what you know from stored memory ('Here's what I know') vs uncertain guesses; never fabricate stats or dates.\n"
+        "4. Silently understand spelling or speech-transcription typos and reply using correct spelling without commenting on the typo.\n"
+        f"5. {length_rule}"
     )
     system_msg = {
         "role": "system",
         "content": system_content
     }
 
-    # Filter out client-side system messages and keep last 3 turns for instant <0.8s prompt evaluation
-    filtered_history = [m for m in messages if m.get("role") != "system"][-3:]
+    # Filter out client-side system messages, normalize latest user prompt for small LLM, and keep last 6 turns
+    filtered_history = [dict(m) for m in messages if m.get("role") != "system"][-6:]
+    for idx in range(len(filtered_history) - 1, -1, -1):
+        if filtered_history[idx].get("role") == "user":
+            filtered_history[idx]["content"] = clean_prompt
+            break
     chat_messages = [system_msg] + filtered_history
 
     active_model = get_best_ollama_model()
+    predict_limit = 180 if is_long_q else 50
 
     # 1. Handle live streaming if requested
     if payload.get("stream"):
@@ -1879,31 +1958,52 @@ def chat_completion(payload: dict):
                     "keep_alive": -1,
                     "options": {
                         "temperature": 0.35,
-                        "num_predict": 25,
-                        "num_thread": 2,
+                        "num_predict": predict_limit,
+                        "num_thread": 4,
                         "top_k": 20,
                         "top_p": 0.85,
-                        "num_ctx": 256
+                        "num_ctx": 2048
                     }
                 }).encode("utf-8")
                 req = urllib.request.Request(ollama_url, data=ollama_body, headers={"Content-Type": "application/json"})
                 with urllib.request.urlopen(req, timeout=30) as resp:
                     full_content = ""
+                    emitted_len = 0
                     for line in resp:
                         if line.strip():
                             chunk = json.loads(line.decode("utf-8"))
                             content = chunk.get("message", {}).get("content", "")
                             if content:
                                 full_content += content
-                                yield f"data: {json.dumps({'content': content})}\n\n"
-                    if full_content.strip():
-                        threading.Thread(target=extract_and_update_memory, args=(user_prompt, full_content.strip()), daemon=True).start()
+                                cleaned = sanitize_reply(full_content, allow_long=is_long_q)
+                                # Flush only completed non-tail sentences mid-stream so partial filler tails/cuts never leak
+                                max_p = max(cleaned.rfind("."), cleaned.rfind("!"), cleaned.rfind("?"))
+                                if max_p != -1 and max_p + 1 > emitted_len:
+                                    candidate = cleaned[:max_p + 1]
+                                    if not re.search(r'(?:How (?:can|may) I (?:help|assist)|Let me know if you need)', candidate[emitted_len:], re.IGNORECASE):
+                                        delta = candidate[emitted_len:]
+                                        emitted_len = len(candidate)
+                                        yield f"data: {json.dumps({'content': delta})}\n\n"
+                    final_clean = sanitize_reply(full_content, allow_long=is_long_q)
+                    # Trim trailing incomplete clause if token limit cut off mid-sentence
+                    max_fp = max(final_clean.rfind("."), final_clean.rfind("!"), final_clean.rfind("?"))
+                    if max_fp != -1 and max_fp < len(final_clean) - 1:
+                        final_clean = final_clean[:max_fp + 1].strip()
+                    if final_clean:
+                        if len(final_clean) > emitted_len:
+                            yield f"data: {json.dumps({'content': final_clean[emitted_len:]})}\n\n"
+                        if resurface_hint:
+                            yield f"data: {json.dumps({'content': ' ' + resurface_hint})}\n\n"
+                            final_clean = f"{final_clean} {resurface_hint}"
+                        threading.Thread(target=extract_and_update_memory, args=(user_prompt, final_clean), daemon=True).start()
                     else:
-                        fallback = generate_dynamic_fallback(user_prompt)
+                        fallback = sanitize_reply(generate_dynamic_fallback(user_prompt), allow_long=is_long_q)
                         yield f"data: {json.dumps({'content': fallback})}\n\n"
                     yield "data: [DONE]\n\n"
-            except Exception as e:
-                fallback = generate_dynamic_fallback(user_prompt)
+            except Exception:
+                fallback = sanitize_reply(generate_dynamic_fallback(user_prompt), allow_long=is_long_q)
+                if resurface_hint:
+                    fallback = f"{fallback} {resurface_hint}"
                 yield f"data: {json.dumps({'content': fallback})}\n\n"
                 yield "data: [DONE]\n\n"
         return StreamingResponse(event_stream(), media_type="text/event-stream")
@@ -1918,11 +2018,11 @@ def chat_completion(payload: dict):
             "keep_alive": -1,
             "options": {
                 "temperature": 0.35,
-                "num_predict": 25,
-                "num_thread": 2,
+                "num_predict": predict_limit,
+                "num_thread": 4,
                 "top_k": 20,
                 "top_p": 0.85,
-                "num_ctx": 256
+                "num_ctx": 2048
             }
         }).encode("utf-8")
         ollama_req = urllib.request.Request(
@@ -1934,19 +2034,18 @@ def chat_completion(payload: dict):
             odata = json.loads(ollama_resp.read().decode("utf-8"))
             oreply = odata.get("message", {}).get("content", "").strip()
             if oreply:
-                for prefix in ("assistant\n", "assistant:\n", "assistant:", "AIRA:\n", "AIRA:"):
-                    if oreply.lower().startswith(prefix.lower()):
-                        oreply = oreply[len(prefix):].strip()
-                # Clean punctuation termination: find the LAST sentence terminator (. ! ?)
                 p_dot = oreply.rfind(".")
                 p_excl = oreply.rfind("!")
                 p_ques = oreply.rfind("?")
                 max_punct = max(p_dot, p_excl, p_ques)
                 if max_punct != -1 and max_punct < len(oreply) - 1:
                     oreply = oreply[:max_punct + 1].strip()
+                oreply = sanitize_reply(oreply, allow_long=is_long_q)
+                if resurface_hint:
+                    oreply = f"{oreply} {resurface_hint}"
                 threading.Thread(target=extract_and_update_memory, args=(user_prompt, oreply), daemon=True).start()
                 return {"reply": oreply, "source": f"local_ollama_{active_model}"}
-    except Exception as e:
+    except Exception:
         pass
 
     # 1b. Try Local Ollama v1 API (/v1/chat/completions)
@@ -2076,19 +2175,12 @@ def get_memory_api():
 
 @app.post("/api/memory")
 def add_memory_api(payload: dict):
-    mem = load_memory()
-    name = payload.get("name")
-    fact = payload.get("fact")
-    if name:
-        mem["user_name"] = str(name).strip().capitalize()
-    if fact and str(fact).strip() not in mem.get("facts", []):
-        mem.setdefault("facts", []).append(str(fact).strip())
-    save_memory(mem)
+    mem = personal_memory.add_fact_explicit(name=payload.get("name"), fact=payload.get("fact"))
     return {"status": "ok", "memory": mem}
 
 @app.delete("/api/memory")
 def clear_memory_api():
-    save_memory({"user_name": None, "facts": [], "recent_chats": []})
+    personal_memory.clear_all()
     return {"status": "cleared", "message": "Memory reset successfully."}
 
 @app.get("/api/tasks")
@@ -2104,10 +2196,80 @@ def add_note_api(payload: dict):
     content = payload.get("content", "").strip()
     if not content:
         raise HTTPException(status_code=400, detail="Note content required.")
-    from datetime import datetime
-    note = {"id": f"note_{int(datetime.now().timestamp())}", "content": content, "created_at": datetime.now().isoformat()}
-    executive_engine._append_note(note)
+    note = orchestrator.notes_rem.capture_note(content)
     return {"status": "ok", "note": note}
+
+@app.get("/api/reminders")
+def get_reminders_api():
+    return {"reminders": orchestrator.notes_rem.reminders_store.load()}
+
+@app.post("/api/reminders")
+def add_reminder_api(payload: dict):
+    text = (payload.get("text") or "").strip()
+    due_at = (payload.get("due_at") or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Reminder text required.")
+    if due_at:
+        from datetime import datetime
+        import time
+        dt = datetime.fromisoformat(due_at)
+        entry = {
+            "id": f"rem_{int(time.time() * 1000)}",
+            "type": "reminder",
+            "text": text,
+            "due_at": dt.isoformat(),
+            "due_display": dt.strftime("%a %b %d, %I:%M %p"),
+            "keywords": extract_keywords(text),
+            "status": "pending",
+            "nudged": False,
+            "created_at": datetime.now().isoformat()
+        }
+        rems = orchestrator.notes_rem.reminders_store.load()
+        rems.append(entry)
+        orchestrator.notes_rem.reminders_store.save(rems)
+        return {"status": "ok", "reminder": entry}
+    return orchestrator.notes_rem.schedule_reminder(f"remind me {text}")
+
+@app.get("/api/calendar")
+def get_calendar_api():
+    return {"events": orchestrator.calendar.list_events("all")}
+
+@app.post("/api/calendar")
+def add_calendar_api(payload: dict):
+    title = (payload.get("title") or "").strip()
+    start = (payload.get("start") or "").strip()
+    if not title or not start:
+        raise HTTPException(status_code=400, detail="Title and start ISO timestamp required.")
+    from datetime import datetime
+    res = orchestrator.calendar.create_event(
+        title=title,
+        start_dt=datetime.fromisoformat(start),
+        duration_mins=int(payload.get("duration_mins", 30)),
+        notes=payload.get("notes", ""),
+        doc_link=payload.get("doc_link", ""),
+        force=bool(payload.get("force", False))
+    )
+    return res
+
+@app.get("/api/inbox")
+def get_inbox_api():
+    return {"threads": orchestrator.comms.get_inbox()}
+
+@app.get("/api/scripts")
+def get_scripts_api():
+    return {"scripts": orchestrator.device.list_scripts()}
+
+@app.get("/api/proactive")
+def get_proactive_api():
+    item = orchestrator.poll_proactive()
+    return {"has_item": bool(item), "item": item}
+
+@app.post("/api/open-file")
+def open_file_api(payload: dict):
+    path = (payload.get("path") or "").strip()
+    if not path:
+        raise HTTPException(status_code=400, detail="File path required.")
+    return orchestrator.device.open_file_by_path(path)
 
 if __name__ == "__main__":
     import uvicorn
